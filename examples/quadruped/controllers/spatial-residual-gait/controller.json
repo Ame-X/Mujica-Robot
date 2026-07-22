@@ -3,6 +3,6 @@
   "id": "spatial-residual-gait",
   "name": "Frozen predictive spatial residual policy",
   "kind": "policy",
-  "policy": "spatial-residual-locomotion-bb26d427193de7de",
+  "policy": "spatial-residual-locomotion-81df145800cc15c7",
   "deterministic": true
 }

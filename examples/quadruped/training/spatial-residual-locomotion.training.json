@@ -21,5 +21,6 @@
   "gamma": 0.99,
   "gaeLambda": 0.95,
   "clipRatio": 0.15,
-  "entropyCoefficient": 0.002
+  "entropyCoefficient": 0.002,
+  "residualScale": 0.5
 }
