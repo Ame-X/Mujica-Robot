@@ -3,7 +3,7 @@
   "benchmarkId": "sensor-development",
   "benchmarkHash": "c42fc5aa4386e09034340e6f74ba791cc9e932812a507521e477d64d080b16ff",
   "baselineAssemblyHash": "f33de41dfd3aa872124494e32a085b4ec15f34b78375c484e04c485a167acc2e",
-  "baselineControllerHash": "59944063aa6b3d9ba77f76c6e80d5a1ec03f0d1f20b0fd28658bd3d1624b141d",
+  "baselineControllerHash": "ca656cee7ca06438812a8306b5421291783e6af2ae2f216f9de20ec1317a5f16",
   "objectiveHash": "534d3638a2a7eb52c8abe777f4db68ce65d9df08ad2f8bab1522bdae2fd0dc0b",
   "cases": [
     {
@@ -28,5 +28,5 @@
       "weight": 1.5
     }
   ],
-  "lockHash": "4c250439bbb0b0f65de0f1ff58dbbf81a30a6e83e4083b987e8d1ad830e40f12"
+  "lockHash": "7ed8e43b07ae9e638a1afabdb217512caeaa714ca4e88c6b8b0f03dffd18a2d5"
 }

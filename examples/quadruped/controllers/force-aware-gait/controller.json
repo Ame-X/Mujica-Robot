@@ -4,5 +4,15 @@
   "name": "Foot-contact-aware recovery trot",
   "kind": "program",
   "entry": "controller.py",
-  "config": { "kp": 24.0, "kd": 1.4, "frequencyHz": 1.4, "neutralHip": 0.25, "neutralKnee": -0.55, "hipAmplitude": 0.0, "kneeAmplitude": 0.0, "contactGain": 0.02, "rollGain": 0.02 }
+  "config": {
+    "kp": 32,
+    "kd": 1.4,
+    "frequencyHz": 1.4,
+    "neutralHip": 0.29,
+    "neutralKnee": -0.47,
+    "hipAmplitude": 0,
+    "kneeAmplitude": 0,
+    "contactGain": 0.02,
+    "rollGain": 0.02
+  }
 }
