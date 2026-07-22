@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "runtimeVersion": "0.2.0",
+  "runtimeSourceHash": "8592887bf51abeb3c66975756553fb55e31d1e600dfd01cc3a99ebc64979a5ad",
+  "harnessSourceHash": "29c4b325a45d06b9c21d9597eef889eca6dd3443afe907d1673c46cba6ac289e",
+  "evaluatorDependencyLockHash": "4f80c2d02e1927d89265b21a2300c7ec876dbb51bcb80c5ed2be8ee362473ae8",
+  "benchmarkId": "trained-sensor-development",
+  "benchmarkHash": "ad82bd33a8e9cbef59748ac84ee190e473456ffce55c57a888cd68fc4dcc0027",
+  "baselineAssemblyHash": "f33de41dfd3aa872124494e32a085b4ec15f34b78375c484e04c485a167acc2e",
+  "baselineControllerHash": "11b6afd8eaf7519981608c433b2c81b126a3e7080d542a0ccc33407285d97aaa",
+  "objectiveHash": "594d9c9c9483fb78f35fbefbc2565a378942108c714555bd2c8ed547ac52ede7",
+  "cases": [
+    {
+      "id": "nominal",
+      "taskHash": "514df091d74d5b9a7704e012c976efbb520ada6a82a90664ee7c2912110f2d8e",
+      "scenarioHash": "1cff9a8334ba5b9ecc6cda259c49d4b2fb703bccb3b738e273824a138cd39cfa",
+      "seed": 42,
+      "weight": 1
+    },
+    {
+      "id": "low-friction",
+      "taskHash": "514df091d74d5b9a7704e012c976efbb520ada6a82a90664ee7c2912110f2d8e",
+      "scenarioHash": "deddeb4340511c7c2d1530e3c931e3a234ee476c149883d4b898656330e3794e",
+      "seed": 43,
+      "weight": 1.2
+    },
+    {
+      "id": "lateral-push",
+      "taskHash": "2d663b019ac25dedbad483419d0db9ae78f47adaabdbacbb6d86e61facef8dce",
+      "scenarioHash": "eda32a22db9e3ad51ceccc95128b51bc3f20e2231ec7501a626aceadeee50416",
+      "seed": 44,
+      "weight": 1.5
+    }
+  ],
+  "lockHash": "de38367281a1aead94567d3f780146686a53337f1a6639a484e28b6a0d918a81"
+}

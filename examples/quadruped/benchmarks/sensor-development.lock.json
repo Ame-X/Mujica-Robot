@@ -2,7 +2,7 @@
   "version": 1,
   "runtimeVersion": "0.2.0",
   "runtimeSourceHash": "8592887bf51abeb3c66975756553fb55e31d1e600dfd01cc3a99ebc64979a5ad",
-  "harnessSourceHash": "adc7a94f832012429d72e0a27ab89f1f62e5f72545dea4186735eb48c79b3935",
+  "harnessSourceHash": "29c4b325a45d06b9c21d9597eef889eca6dd3443afe907d1673c46cba6ac289e",
   "evaluatorDependencyLockHash": "4f80c2d02e1927d89265b21a2300c7ec876dbb51bcb80c5ed2be8ee362473ae8",
   "benchmarkId": "sensor-development",
   "benchmarkHash": "104c834d2a5065c66cebf69dfb4b637a108caf2cdefaec1cd80d0c3352591c9c",
@@ -32,5 +32,5 @@
       "weight": 1.5
     }
   ],
-  "lockHash": "e97e55a655bf98be3d005f665acc414f8760bb689f535ea3fb5261c44048cce6"
+  "lockHash": "89de99dabd79c47a5a3bb44acc1e465e3b431f868ffc09fdfad27c404f66806e"
 }
