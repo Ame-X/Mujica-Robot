@@ -1,7 +1,7 @@
 {
   "version": 1,
   "target": "spatial-dry-run",
-  "bundleHash": "f2d79be78ab6810d89263496d0c003c732b3f47c0afa23f00914a623224a60d4",
+  "bundleHash": "487289c2076d3767a8fbd8211fa38923a2ae28dcb004097ff2287ad9b5e40bfa",
   "environment": "dry-run",
   "device": {
     "vendor": "Mujica",
