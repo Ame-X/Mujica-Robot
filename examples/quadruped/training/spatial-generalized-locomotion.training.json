@@ -2,8 +2,8 @@
   "version": 1,
   "id": "spatial-generalized-locomotion",
   "name": "Delay-domain-randomized spatial residual policy",
-  "assembly": "force-sensing-telemetry-3dof",
-  "trainer": "spatial-residual-ppo",
+  "assembly": "force-sensing-history-3dof",
+  "trainer": "history-spatial-residual-ppo",
   "task": "forward-walk",
   "scenarios": [
     "nominal",
@@ -27,5 +27,6 @@
   "gaeLambda": 0.95,
   "clipRatio": 0.15,
   "entropyCoefficient": 0.002,
-  "residualScale": 0.5
+  "residualScale": 0.5,
+  "residualPenalty": 0.05
 }
