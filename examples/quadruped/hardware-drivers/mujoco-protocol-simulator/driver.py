@@ -61,6 +61,8 @@ def main() -> None:
         raise RuntimeError("delay and device health numeric arguments must be finite and nonnegative")
     bundle_root = Path(os.environ["MUJICA_HARDWARE_BUNDLE"])
     bundle = json.loads((bundle_root / "manifest.json").read_text())
+    state_contract_path = bundle_root / "state-contract.json"
+    state_contract = json.loads(state_contract_path.read_text()) if state_contract_path.is_file() else None
     compiled = json.loads((bundle_root / "revision" / "compiled" / "compiled-assembly.json").read_text())
     compiled["actionLow"] = [channel.get("low", -1) for channel in compiled["actionContract"]["channels"] for _ in range(int(channel["size"]))]
     compiled["actionHigh"] = [channel.get("high", 1) for channel in compiled["actionContract"]["channels"] for _ in range(int(channel["size"]))]
@@ -71,6 +73,13 @@ def main() -> None:
     if type(command_lease_ms) is not int or command_lease_ms < 10:
         raise RuntimeError("Bundle Target must declare an integer commandLeaseMs of at least 10 ms")
     action_size = int(compiled["actionContract"]["size"])
+    if state_contract is not None and (
+        state_contract.get("kind") != "mujica-hardware-state-abi"
+        or state_contract.get("modelHash") != bundle.get("modelXmlHash")
+        or int(state_contract.get("qpos", {}).get("size", -1)) <= 0
+        or int(state_contract.get("qvel", {}).get("size", -1)) <= 0
+    ):
+        raise RuntimeError("Bundle Hardware State ABI is invalid")
     actuator_states = ["ready"] * action_size
     for specification in arguments.actuator_state:
         try:
@@ -131,7 +140,7 @@ def main() -> None:
             "model": target["device"]["model"],
             "serial": "simulated",
         },
-        "capabilities": ["applied-action", "command-lease", "decision-deadline", "device-health", "latched-stop-health", "shadow-action", "state-age-ms", "stop-ack"],
+        "capabilities": ["applied-action", "command-lease", "decision-deadline", "device-health", "latched-stop-health", "shadow-action", "state-abi-v1", "state-age-ms", "stop-ack"],
     })
 
     while True:
