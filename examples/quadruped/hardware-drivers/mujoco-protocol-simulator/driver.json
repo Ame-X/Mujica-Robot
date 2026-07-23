@@ -11,6 +11,7 @@
   },
   "capabilities": [
     "applied-action",
+    "command-lease",
     "decision-deadline",
     "device-health",
     "latched-stop-health",

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import select
 import sys
 import time
 from pathlib import Path
@@ -17,7 +18,11 @@ from mujica_runtime.environment import RobotEnvironment
 PROTOCOL = "stdio-jsonl-v1"
 
 
-def receive() -> dict[str, Any]:
+def receive(timeout_seconds: float | None = None) -> dict[str, Any]:
+    if timeout_seconds is not None:
+        readable, _, _ = select.select([sys.stdin], [], [], max(0.0, timeout_seconds))
+        if not readable:
+            raise TimeoutError
     line = sys.stdin.readline()
     if not line:
         raise EOFError
@@ -62,6 +67,9 @@ def main() -> None:
     model_path = bundle_root / "revision" / "compiled" / "model.xml"
     scenario = json.loads(Path(arguments.scenario).read_text())
     target = bundle["target"]
+    command_lease_ms = target["safety"].get("commandLeaseMs")
+    if type(command_lease_ms) is not int or command_lease_ms < 10:
+        raise RuntimeError("Bundle Target must declare an integer commandLeaseMs of at least 10 ms")
     action_size = int(compiled["actionContract"]["size"])
     actuator_states = ["ready"] * action_size
     for specification in arguments.actuator_state:
@@ -105,9 +113,16 @@ def main() -> None:
     state_sent_ns: int | None = None
     stop_latched = False
     last_applied = np.asarray(target["safety"]["emergencyStopAction"], dtype=np.float64)
+    lease_renewed_ns: int | None = None
+    lease_deadline_ns: int | None = None
+    last_accepted_step: int | None = None
 
     hello = receive()
-    if hello.get("type") != "hello" or hello.get("protocol") != PROTOCOL:
+    if (
+        hello.get("type") != "hello"
+        or hello.get("protocol") != PROTOCOL
+        or hello.get("commandLeaseMs") != command_lease_ms
+    ):
         raise RuntimeError("invalid host hello")
     send({
         **hello,
@@ -116,15 +131,47 @@ def main() -> None:
             "model": target["device"]["model"],
             "serial": "simulated",
         },
-        "capabilities": ["applied-action", "decision-deadline", "device-health", "latched-stop-health", "shadow-action", "state-age-ms", "stop-ack"],
+        "capabilities": ["applied-action", "command-lease", "decision-deadline", "device-health", "latched-stop-health", "shadow-action", "state-age-ms", "stop-ack"],
     })
 
     while True:
-        message = receive()
+        timeout_seconds = None if lease_deadline_ns is None else (lease_deadline_ns - time.perf_counter_ns()) / 1_000_000_000.0
+        try:
+            message = receive(timeout_seconds)
+        except EOFError:
+            if environment is not None:
+                environment.data.ctrl[:] = np.asarray(target["safety"]["emergencyStopAction"], dtype=np.float64)
+            return
+        except TimeoutError:
+            if active_episode is None or lease_renewed_ns is None:
+                raise RuntimeError("command lease expired without an active episode")
+            expired_ns = time.perf_counter_ns()
+            observed_silence_ms = (expired_ns - lease_renewed_ns) / 1_000_000.0
+            if environment is not None:
+                environment.data.ctrl[:] = np.asarray(target["safety"]["emergencyStopAction"], dtype=np.float64)
+            send({
+                "type": "lease-expired",
+                "episode": active_episode,
+                "lastAcceptedStep": last_accepted_step,
+                "commandLeaseMs": command_lease_ms,
+                "observedSilenceMs": observed_silence_ms,
+                "stopLatched": True,
+                "appliedAction": list(target["safety"]["emergencyStopAction"]),
+                "deviceHealth": post_stop_device_health,
+            })
+            environment = None
+            observation = None
+            active_episode = None
+            stop_latched = True
+            lease_renewed_ns = None
+            lease_deadline_ns = None
+            continue
         kind = message.get("type")
         if kind == "start-episode":
             if stop_latched:
                 raise RuntimeError("cannot start an episode while the Driver stop is latched")
+            if message.get("commandLeaseMs") != command_lease_ms:
+                raise RuntimeError("start-episode command lease differs from the frozen Target")
             active_episode = str(message["episode"])
             control_hz = float(message["controlHz"])
             steps = int(message["steps"])
@@ -156,11 +203,22 @@ def main() -> None:
                 "stateAgeMs": arguments.state_age_ms,
                 "deviceHealth": device_health,
             })
+            lease_renewed_ns = state_sent_ns
+            lease_deadline_ns = lease_renewed_ns + command_lease_ms * 1_000_000
+            last_accepted_step = None
         elif kind in {"action", "shadow-action"}:
+            if stop_latched:
+                send({"type": "control-rejected", "episode": message.get("episode"), "step": message.get("step"), "reason": "stop-latched"})
+                continue
             if environment is None or observation is None or active_episode != message.get("episode"):
                 raise RuntimeError("action received outside active episode")
             if int(message["step"]) != environment.step_index:
                 raise RuntimeError("action step is out of sequence")
+            if message.get("commandLeaseMs") != command_lease_ms:
+                raise RuntimeError("control message command lease differs from the frozen Target")
+            lease_renewed_ns = time.perf_counter_ns()
+            lease_deadline_ns = lease_renewed_ns + command_lease_ms * 1_000_000
+            last_accepted_step = int(message["step"])
             maximum_decision_latency_ms = message.get("maximumDecisionLatencyMs")
             if maximum_decision_latency_ms is not None:
                 maximum_decision_latency_ms = float(maximum_decision_latency_ms)
@@ -201,6 +259,9 @@ def main() -> None:
             observation = None
             active_episode = None
             stop_latched = kind == "emergency-stop"
+            lease_renewed_ns = None
+            lease_deadline_ns = None
+            last_accepted_step = None
         elif kind == "health-check":
             if not stop_latched:
                 raise RuntimeError("health-check requires a latched emergency stop")
