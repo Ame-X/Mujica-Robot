@@ -1,7 +1,7 @@
 {
   "version": 1,
   "target": "history-policy-shadow-dry-run",
-  "bundleHash": "276bc4f3e2b72321bbe8d7658ec0d873c2bec009dee520728c42f10f1a4b1ed4",
+  "bundleHash": "ebceda3e231f082ffd51562b00d9aee38353d58a3cee82c05937b5998d6d5040",
   "environment": "dry-run",
   "device": {
     "vendor": "Mujica",
@@ -10,11 +10,11 @@
   },
   "observationContractHash": "1b8b5074b338fb869e29b3f884a7c0be9a7ab2a62c6cbb5b124ff76dcd02285b",
   "actionContractHash": "bcf91d1288a562fb902d430e0a8278eadb1b99bfab82e0881e93d010939ef6f8",
-  "driverHash": "10610ef238b1dfb0c3fe1830c1a936766475f19b61400d00f7b8dded0bde9f1d",
-  "startedAt": "2026-07-23T13:43:26.545404Z",
-  "endedAt": "2026-07-23T13:43:26.551720Z",
+  "driverHash": "85ae680f8f329dfaeb2d88608b51090620451bea890874ece103b53a953f89a4",
+  "startedAt": "2026-07-23T14:09:52.890497Z",
+  "endedAt": "2026-07-23T14:09:52.895053Z",
   "samples": 250,
-  "maximumObservedLatencyMs": 0.071333,
+  "maximumObservedLatencyMs": 0.04825,
   "maximumObservedStateAgeMs": 0.0,
   "missedDeadlines": 0,
   "maximumConsecutiveMissesObserved": 0,
@@ -23,7 +23,10 @@
   "decisionDeadlineRejections": 1,
   "deviceHealthSamples": 250,
   "deviceHealthTrips": 1,
+  "actuatorIsolationTrips": 1,
+  "postStopHealthChecks": 3,
+  "postStopRecoveryCandidates": 1,
   "passed": true,
   "operator": "automated protocol conformance",
-  "notes": "Serialization, sequence, Observation/Action/device-health shape, authored over-temperature trip, handshake identity, and emergency-stop shape only; no physical hardware was present."
+  "notes": "Serialization, sequence, Observation/Action/device-health shape, authored over-temperature and isolated-actuator trips, stop-latched healthy window with new-session-only recovery, handshake identity, and emergency-stop shape only; no physical hardware was present."
 }
