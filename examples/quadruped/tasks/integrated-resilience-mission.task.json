@@ -1,106 +1,161 @@
 {
-  "version": 7,
+  "version": 8,
   "id": "integrated-resilience-mission",
-  "name": "Walk, absorb impact, recover, redirect, traverse, and stop",
-  "durationSeconds": 18,
+  "name": "Causally walk, absorb impact, recover, redirect, traverse, and stop",
+  "durationSeconds": 20,
   "controlHz": 50,
-  "healthyHeight": [0.05, 0.8],
-  "terminateOnFall": false,
-  "motionCommandSchedule": [
-    {
-      "atSeconds": 0,
-      "command": {
-        "frame": "world",
-        "linearVelocityMps": [0.2, 0],
-        "yawRateRadPerSec": 0
-      }
-    },
-    {
-      "atSeconds": 8,
-      "command": {
-        "frame": "world",
-        "linearVelocityMps": [0.2, 0],
-        "yawRateRadPerSec": 0
-      }
-    },
-    {
-      "atSeconds": 10,
-      "command": {
-        "frame": "world",
-        "linearVelocityMps": [0.12, 0],
-        "yawRateRadPerSec": 0.25
-      }
-    },
-    {
-      "atSeconds": 13,
-      "command": {
-        "frame": "world",
-        "linearVelocityMps": [0, 0.15],
-        "yawRateRadPerSec": 0
-      }
-    },
-    {
-      "atSeconds": 16,
-      "command": {
-        "frame": "world",
-        "linearVelocityMps": [0, 0],
-        "yawRateRadPerSec": 0
-      }
-    }
+  "healthyHeight": [
+    0.05,
+    0.8
   ],
+  "terminateOnFall": false,
   "missionPhases": [
     {
       "id": "approach",
-      "name": "Approach under forward command",
-      "atSeconds": 0,
+      "name": "Approach under forward command until impact",
       "intent": "operate",
-      "requiredCapabilities": ["walking", "command-tracking"]
+      "requiredCapabilities": [
+        "walking",
+        "command-tracking"
+      ],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [
+          0.2,
+          0
+        ],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "external-push-start",
+        "timeoutSeconds": 3.5
+      }
     },
     {
       "id": "impact",
       "name": "Bounded lateral impact while walking",
-      "atSeconds": 2.5,
       "intent": "disturbance",
-      "requiredCapabilities": ["impact-tolerance"]
+      "requiredCapabilities": [
+        "impact-tolerance"
+      ],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [
+          0.2,
+          0
+        ],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "external-push-end",
+        "timeoutSeconds": 0.5
+      }
     },
     {
       "id": "recover",
-      "name": "Autonomous self-righting without reset",
-      "atSeconds": 2.66,
+      "name": "Autonomously stabilize or self-right without reset",
       "intent": "recover",
-      "requiredCapabilities": ["self-righting", "behavior-supervision"]
+      "requiredCapabilities": [
+        "self-righting",
+        "behavior-supervision"
+      ],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [
+          0,
+          0
+        ],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "recovery-stable",
+        "timeoutSeconds": 6
+      }
     },
     {
       "id": "resume",
       "name": "Resume the pending forward mission",
-      "atSeconds": 8,
       "intent": "resume",
-      "requiredCapabilities": ["mission-resumption", "command-tracking"]
+      "requiredCapabilities": [
+        "mission-resumption",
+        "command-tracking"
+      ],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [
+          0.2,
+          0
+        ],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 2
+      }
     },
     {
       "id": "redirect",
       "name": "Track a combined forward and yaw command",
-      "atSeconds": 10,
       "intent": "operate",
-      "requiredCapabilities": ["yaw-tracking", "command-transition"]
+      "requiredCapabilities": [
+        "yaw-tracking",
+        "command-transition"
+      ],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [
+          0.12,
+          0
+        ],
+        "yawRateRadPerSec": 0.25
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 3
+      }
     },
     {
       "id": "traverse",
       "name": "Redirect into lateral traversal",
-      "atSeconds": 13,
       "intent": "operate",
-      "requiredCapabilities": ["lateral-tracking", "command-transition"]
+      "requiredCapabilities": [
+        "lateral-tracking",
+        "command-transition"
+      ],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [
+          0,
+          0.15
+        ],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 3
+      }
     },
     {
       "id": "stop",
       "name": "Brake and hold",
-      "atSeconds": 16,
       "intent": "stop",
-      "requiredCapabilities": ["controlled-stop"]
+      "requiredCapabilities": [
+        "controlled-stop"
+      ],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [
+          0,
+          0
+        ],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 2
+      }
     }
   ],
-  "recoveryEvaluationStartSeconds": 2.7,
-  "mobilityMeasurementStartSeconds": 8,
   "recoveryTarget": {
     "minimumBaseHeightM": 0.32,
     "maximumBodyTiltRad": 0.35,

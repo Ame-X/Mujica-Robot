@@ -354,12 +354,12 @@
         0.34,
         -0.45
       ],
-      "maximumAbsoluteAbductionTargetRad": 0.6,
+      "maximumAbsoluteAbductionTargetRad": 1.12,
       "maximumAbsoluteAbductionTargetRadByPose": {
-        "front": 0.6,
-        "back": 0.6,
-        "left": 0.58,
-        "right": 0.58,
+        "front": 1.12,
+        "back": 1.12,
+        "left": 1.12,
+        "right": 1.12,
         "upright": 0.6
       },
       "maximumAbsoluteHipTargetRad": 1.15,
@@ -370,7 +370,13 @@
       "maximumRecoveryLinearSpeedMps": 0.2,
       "maximumRecoveryAngularSpeedRadPerSec": 0.5,
       "contactThresholdNewton": 1,
-      "minimumSupportFeet": 2
+      "minimumSupportFeet": 2,
+      "invertedBraceTiltRad": 2.2,
+      "invertedBraceAbductionRad": 1.05,
+      "invertedBraceHipRad": 0.16,
+      "invertedBraceKneeRad": -0.35,
+      "invertedBraceMinimumSupportFeet": 2,
+      "invertedBraceWaistAssistRad": 0
     }
   }
 }

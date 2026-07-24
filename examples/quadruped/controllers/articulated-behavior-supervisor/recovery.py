@@ -229,7 +229,26 @@ class WaistSelfRightController:
                 target = self.stabilized_target(
                     target, roll, pitch, velocity[3:6], pose
                 )
-                waist_target = (1.0 - alpha) * waist_capture
+                if (
+                    self.dynamic_entry
+                    and tilt >= self.config["invertedBraceTiltRad"]
+                    and support_feet < self.config["invertedBraceMinimumSupportFeet"]
+                ):
+                    self.phase = "inverted-brace"
+                    target[:, 0] = SIDE * self.config["invertedBraceAbductionRad"]
+                    target[:, 1] = FRONT * self.config["invertedBraceHipRad"]
+                    target[:, 2] = self.config["invertedBraceKneeRad"]
+                    waist_assist = self.config["invertedBraceWaistAssistRad"]
+                    if pose == "front":
+                        waist_target = np.asarray([0.0, waist_assist])
+                    elif pose == "back":
+                        waist_target = np.asarray([0.0, -waist_assist])
+                    elif pose == "left":
+                        waist_target = np.asarray([waist_assist, 0.0])
+                    else:
+                        waist_target = np.asarray([-waist_assist, 0.0])
+                else:
+                    waist_target = (1.0 - alpha) * waist_capture
 
         maximum_abduction = self.config[
             "maximumAbsoluteAbductionTargetRadByPose"
