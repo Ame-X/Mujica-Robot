@@ -7,7 +7,7 @@
   "externalPush": {
     "timeSeconds": 2.5,
     "durationSeconds": 0.16,
-    "forceNewton": 100,
+    "forceNewton": 51,
     "directionXY": [0, 1]
   },
   "observationNoiseStd": 0,

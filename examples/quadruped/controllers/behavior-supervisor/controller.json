@@ -58,16 +58,21 @@
       "enterRecoveryLowHeightM": 0.2,
       "enterRecoveryStreakSteps": 5,
       "enterDynamicSideRecoveryUpComponent": 0.6,
-      "enterDynamicSideRecoveryMinimumTiltRad": 1.2,
-      "enterDynamicSideRecoveryMaximumHeightM": 0.35,
-      "enterDynamicSideRecoveryStreakSteps": 2,
+      "enterDynamicSideRecoveryMinimumTiltRad": 0.8,
+      "enterDynamicSideRecoveryMaximumHeightM": 0.5,
+      "enterDynamicSideRecoveryStreakSteps": 1,
+      "enterDynamicSagittalRecoveryUpComponent": 0.65,
+      "enterDynamicSagittalRecoveryMinimumTiltRad": 0.8,
+      "enterDynamicSagittalRecoveryMaximumHeightM": 0.35,
+      "enterDynamicSagittalRecoveryStreakSteps": 1,
       "minimumRecoveryTargetSteps": 25,
-      "handoffBlendSeconds": 1,
+      "minimumDynamicRecoveryTargetSteps": 1,
+      "handoffBlendSeconds": 2,
       "postRecoveryGaitByPose": {
-        "front": { "hipAmplitude": 0.205, "kneeAmplitude": 0.07 },
-        "back": { "hipAmplitude": 0.22, "kneeAmplitude": 0.075 },
-        "left": { "hipAmplitude": 0.19, "kneeAmplitude": 0.065 },
-        "right": { "hipAmplitude": 0.19, "kneeAmplitude": 0.065 }
+        "front": { "hipAmplitude": 0.14, "kneeAmplitude": 0.048 },
+        "back": { "hipAmplitude": 0.14, "kneeAmplitude": 0.048 },
+        "left": { "hipAmplitude": 0.14, "kneeAmplitude": 0.048 },
+        "right": { "hipAmplitude": 0.14, "kneeAmplitude": 0.048 }
       },
       "missionCommandDeadband": 0.02
     },
@@ -154,7 +159,10 @@
       "frontRearPhase": 3.141592653589793,
       "contactGain": 0.02,
       "rollPositionGain": 0.31249,
-      "rollRateGain": 0.12693
+      "rollRateGain": 0.12693,
+      "pitchPositionGain": 0.22,
+      "pitchRateGain": 0.028,
+      "maximumPitchCorrection": 0.09
     },
     "recovery": {
       "uprightTiltRad": 0.35,
@@ -169,6 +177,9 @@
       },
       "kpSagittal": 32,
       "kdSagittal": 2.4,
+      "dynamicEntryAngularSpeedThresholdRadPerSec": 1.5,
+      "dynamicRiseKdSagittal": 4,
+      "dynamicHoldActionBlend": 0.2,
       "impulseSeconds": 0.8,
       "captureUntilSeconds": 1.2,
       "riseSecondsByPose": {
@@ -177,13 +188,24 @@
         "left": 2,
         "right": 2
       },
+      "retryAfterSeconds": 2.2,
+      "maximumRetryAngularSpeedRadPerSec": 2.5,
+      "maximumRecoveryRetries": 2,
+      "dynamicRetryImpulseSeconds": 0.3,
+      "dynamicRetryCaptureUntilSeconds": 0.55,
+      "dynamicRetryRiseSecondsByPose": {
+        "front": 0.3,
+        "back": 0.3,
+        "left": 0.3,
+        "right": 0.3
+      },
       "feedbackByPose": {
-        "front": {
-          "rollGain": 0.4,
-          "rollRateGain": 0.05,
-          "pitchGain": 1.5,
-          "pitchRateGain": 0.15
-        },
+      "front": {
+        "rollGain": 0.4,
+        "rollRateGain": 0.05,
+        "pitchGain": 1.5,
+        "pitchRateGain": 0.15
+      },
         "back": {
           "rollGain": 0.2,
           "rollRateGain": 0.05,

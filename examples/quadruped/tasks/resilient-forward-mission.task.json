@@ -16,7 +16,7 @@
       }
     }
   ],
-  "recoveryEvaluationStartSeconds": 2.5,
+  "recoveryEvaluationStartSeconds": 2.7,
   "mobilityMeasurementStartSeconds": 8,
   "recoveryTarget": {
     "minimumBaseHeightM": 0.32,
