@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from copy import deepcopy
+
 import numpy as np
 
 from .locomotion import BoundedTractionGaitController
@@ -17,9 +19,10 @@ class BehaviorSupervisorController:
     """
 
     def __init__(self, config):
-        self.config = config["supervisor"]
-        self.locomotion = BoundedTractionGaitController(config["locomotion"])
-        self.recovery = PhasedSelfRightController(config["recovery"])
+        isolated = deepcopy(config)
+        self.config = isolated["supervisor"]
+        self.locomotion = BoundedTractionGaitController(isolated["locomotion"])
+        self.recovery = PhasedSelfRightController(isolated["recovery"])
         self.base_locomotion_gait = {
             "hipAmplitude": self.locomotion.config["hipAmplitude"],
             "kneeAmplitude": self.locomotion.config["kneeAmplitude"],
