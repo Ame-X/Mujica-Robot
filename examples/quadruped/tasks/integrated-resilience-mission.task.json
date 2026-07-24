@@ -162,5 +162,10 @@
     "maximumLinearSpeedMps": 0.2,
     "maximumAngularSpeedRadPerSec": 0.5,
     "holdSeconds": 0.5
+  },
+  "recoveryRelapse": {
+    "minimumBaseHeightM": 0.24,
+    "maximumBodyTiltRad": 0.7,
+    "holdSeconds": 0.1
   }
 }
