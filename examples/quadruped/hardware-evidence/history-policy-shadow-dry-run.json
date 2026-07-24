@@ -1,7 +1,7 @@
 {
   "version": 1,
   "target": "history-policy-shadow-dry-run",
-  "bundleHash": "ed27657ccf518e433ec2e499d31eb87a351e8ddb1e37d639a7ceae5ddc30b129",
+  "bundleHash": "f526c1659c07ec1849a411090473e0fe0b87aa5b7553fe09ac3b8bdd32073b1a",
   "environment": "dry-run",
   "device": {
     "vendor": "Mujica",
