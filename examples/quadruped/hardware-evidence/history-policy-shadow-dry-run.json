@@ -1,7 +1,7 @@
 {
   "version": 1,
   "target": "history-policy-shadow-dry-run",
-  "bundleHash": "c0ceaa0ce38d0568c65e4e1c2e3fe0dd9f326718d676c84f754b2a0a543abd76",
+  "bundleHash": "9d6d2e838af46159bdb452d1f35e8bb888a75e27cec2102e2361a2712f2b6516",
   "environment": "dry-run",
   "device": {
     "vendor": "Mujica",
@@ -13,10 +13,10 @@
   "stateContractHash": "b69162417ca16e32bc9131a9ff1527e8b20ec91adc875be114ebf2f6e6ed68ab",
   "driverHash": "a09034a290b136ea823a2c0dde6b6f71db6320ed49164c0055fc459783b4dbd4",
   "driverPackageHash": "d15cfd4adf98ce7f81b769b0e93b0b3f28dd5a2a542b7a41ec9253638cc4849c",
-  "startedAt": "2026-07-24T16:04:07.203382Z",
-  "endedAt": "2026-07-24T16:04:07.209534Z",
+  "startedAt": "2026-07-24T16:49:20.071268Z",
+  "endedAt": "2026-07-24T16:49:20.077436Z",
   "samples": 250,
-  "maximumObservedLatencyMs": 0.060375,
+  "maximumObservedLatencyMs": 0.053542,
   "maximumObservedStateAgeMs": 0.0,
   "missedDeadlines": 0,
   "maximumConsecutiveMissesObserved": 0,

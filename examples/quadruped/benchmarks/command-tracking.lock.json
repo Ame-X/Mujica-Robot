@@ -2,7 +2,7 @@
   "version": 1,
   "runtimeVersion": "0.2.0",
   "runtimeSourceHash": "cdce83e5ea2d3b84f105928fadcbbf88797d10ddfc4d29906d9f58ba01c0e5bb",
-  "harnessSourceHash": "47bab7e8153737a1e20a587e21292abf72ff0d552f1306fe547d278ce3ef6d6f",
+  "harnessSourceHash": "e9928bba5fdb57cb7e29ef320248e0ca556975ed1072809595f6c5aa75edafd5",
   "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
   "benchmarkId": "command-tracking",
   "benchmarkHash": "85dfeebaa495a3598bf5a9be661e8dcba89803eccca11a058c8c44bfefc0ca70",
@@ -60,5 +60,5 @@
       "weight": 2
     }
   ],
-  "lockHash": "18aecd9c20a93d48f0d070c8c4b18ba2b3e5c6d4bf5f2adf6d52b755538b2d42"
+  "lockHash": "89cebccbc164e7378fc5a7f870af79cc3feacc270bbb22c4a52f974e4d1d8692"
 }
