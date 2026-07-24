@@ -57,6 +57,10 @@
       "enterRecoveryTiltRad": 0.85,
       "enterRecoveryLowHeightM": 0.2,
       "enterRecoveryStreakSteps": 5,
+      "enterDynamicSideRecoveryUpComponent": 0.6,
+      "enterDynamicSideRecoveryMinimumTiltRad": 1.2,
+      "enterDynamicSideRecoveryMaximumHeightM": 0.35,
+      "enterDynamicSideRecoveryStreakSteps": 2,
       "minimumRecoveryTargetSteps": 25,
       "handoffBlendSeconds": 1,
       "postRecoveryGaitByPose": {
@@ -101,6 +105,7 @@
       "delayedTractionTransitionYawDampingGain": 0.1,
       "delayedTractionRecoveryHipScale": 1.8,
       "delayedTractionRecoveryRampSeconds": 0.05,
+      "startupRampSecondsByDelaySteps": [0, 0, 0.8, 0],
       "delayedTractionRecoveryPhaseLeadSeconds": 0,
       "delayedTractionRecoveryFrequencyScale": 1,
       "delayedTractionKpSagittalScale": 1,

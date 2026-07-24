@@ -53,16 +53,36 @@ class BehaviorSupervisorController:
             "missionCommandStarted": False,
         }
 
-    def fallen(self, observation) -> tuple[bool, float, float]:
-        _, _, tilt, _, _ = orientation_state(
+    def fallen(self, observation) -> tuple[bool, float, float, str | None, int]:
+        _, _, tilt, body_up_x, body_up_y = orientation_state(
             np.asarray(observation["base-orientation"], dtype=np.float64)
         )
         height = float(observation["base-height"][0])
-        return (
+        resting_fall = (
             tilt >= self.config["enterRecoveryTiltRad"]
-            and height <= self.config["enterRecoveryLowHeightM"],
+            and height <= self.config["enterRecoveryLowHeightM"]
+        )
+        dynamic_side_fall = (
+            tilt >= self.config["enterDynamicSideRecoveryMinimumTiltRad"]
+            and height <= self.config["enterDynamicSideRecoveryMaximumHeightM"]
+            and abs(body_up_y)
+            >= self.config["enterDynamicSideRecoveryUpComponent"]
+            and abs(body_up_y) >= abs(body_up_x)
+        )
+        if dynamic_side_fall:
+            return (
+                True,
+                tilt,
+                height,
+                "dynamic-side-fall",
+                self.config["enterDynamicSideRecoveryStreakSteps"],
+            )
+        return (
+            resting_fall,
             tilt,
             height,
+            "resting-fall" if resting_fall else None,
+            self.config["enterRecoveryStreakSteps"],
         )
 
     def switch(self, mode: str, time_seconds: float, reason: str) -> None:
@@ -89,7 +109,7 @@ class BehaviorSupervisorController:
                 self.recovery_completed = True
 
     def act(self, observation, time_seconds: float):
-        fallen, tilt, height = self.fallen(observation)
+        fallen, tilt, height, fall_detector, required_streak = self.fallen(observation)
         if self.mode == "uninitialized":
             self.switch(
                 "recovery" if fallen else "locomotion",
@@ -98,8 +118,12 @@ class BehaviorSupervisorController:
             )
         elif self.mode in ("settling", "locomotion"):
             self.fallen_streak = self.fallen_streak + 1 if fallen else 0
-            if self.fallen_streak >= self.config["enterRecoveryStreakSteps"]:
-                self.switch("recovery", time_seconds, "fallen-state-debounced")
+            if self.fallen_streak >= required_streak:
+                self.switch(
+                    "recovery",
+                    time_seconds,
+                    f"{fall_detector or 'fallen-state'}-debounced",
+                )
 
         if self.mode == "recovery":
             action = self.recovery.act(observation, time_seconds)
@@ -162,6 +186,7 @@ class BehaviorSupervisorController:
             if self.mode == "recovery"
             else self.mode
         )
+        locomotion_telemetry = self.locomotion.telemetry()
         self.last_telemetry = {
             "mode": self.mode,
             "phase": phase,
@@ -175,12 +200,24 @@ class BehaviorSupervisorController:
             "recoveryPose": self.recovery_pose,
             "bodyTiltRad": tilt,
             "baseHeightM": height,
+            "fallDetector": fall_detector,
             "fallenPose": child.get("fallenPose"),
             "supportFeet": child.get("supportFeet"),
             "recoveryTargetSatisfied": child.get(
                 "recoveryTargetSatisfied", False
             ),
             "targetStreakSteps": child.get("targetStreakSteps", 0),
+            "locomotionStrategy": locomotion_telemetry.get("locomotionStrategy"),
+            "measuredDelaySteps": locomotion_telemetry.get("measuredDelaySteps"),
+            "startupRampScale": locomotion_telemetry.get("startupRampScale"),
+            "startupRampActive": locomotion_telemetry.get("startupRampActive"),
+            "tractionRecovery": locomotion_telemetry.get("tractionRecovery"),
+            "tractionControlBlend": locomotion_telemetry.get(
+                "tractionControlBlend"
+            ),
+            "commandMode": locomotion_telemetry.get("commandMode"),
+            "commandProgressM": locomotion_telemetry.get("commandProgressM"),
+            "measuredProgressM": locomotion_telemetry.get("measuredProgressM"),
         }
         return action
 
