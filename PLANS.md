@@ -21,7 +21,6 @@ There is normally one active capability Plan. Follow-on work gets a new Plan ins
 
 | Plan | Outcome | Updated |
 | --- | --- | --- |
-| [Repository artifact hygiene](plans/repository-artifact-hygiene.md) | Keep Mujica cloneable by separating reproducible source from local immutable evidence while retaining a bounded offline test-fixture catalog. | 2026-08-05 |
 | [Articulated delay-resilience loop](plans/articulated-delay-resilience-loop.md) | Remove delayed-observation left/right recovery regressions using complete no-reset Mission evidence and bounded Controller/RL authority. | 2026-07-25 |
 | [Self-righting capability and morphology study](plans/self-righting-capability.md) | Prove recovery from front, back, and side resting poses, comparing the current rigid body with an articulated torso before adding a waist to the robot design. | 2026-07-24 |
 
@@ -35,6 +34,7 @@ There is normally one active capability Plan. Follow-on work gets a new Plan ins
 
 | Plan | Outcome | Updated |
 | --- | --- | --- |
+| [Repository artifact hygiene](plans/repository-artifact-hygiene.md) | Separated local immutable evidence from Git, retained a 55 MB fixture catalog, reduced the complete push bundle from 188 MB to 13 MB, and installed executable growth limits. | 2026-08-05 |
 | [Solo12 command foundation](plans/solo12-command-foundation.md) | Extended the readable four-beat mechanism into stop, forward, reverse, lateral, yaw, delayed, disturbed, and 20-second no-reset command-tour evidence while retaining standing and forward locomotion. | 2026-07-28 |
 | [Solo12 readable locomotion foundation](plans/solo12-readable-locomotion.md) | Established a four-beat source-grounded crawl under locked composite evidence, rejected a sliding false positive through Studio/contact inspection, retained standing, and fixed dense replay timing. | 2026-07-28 |
 | [Solo12 disturbance-standing capability](plans/solo12-disturbance-standing.md) | Established an Assembly-qualified modern quadruped standing capability across nominal, four-direction disturbance, plant variation, and latency cases, then improved its readable Controller through Mujica's autonomous research loop. | 2026-07-28 |

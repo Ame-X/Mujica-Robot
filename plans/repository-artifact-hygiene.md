@@ -60,3 +60,6 @@ experiment archive without changing test semantics.
   Python Runtime tests passed in the isolated clone. The final catalog contains
   4,588 files and 55,327,189 bytes. The final clean-clone suite passed with
   100 TypeScript tests and 81 Python Runtime tests.
+- 2026-08-05: the rewritten 104-commit `main` plus maintenance commit produced
+  a 13 MiB bundle and pushed successfully to `Ame-X/Mujica-Robot`; remote
+  `main` was created without publishing the removed experiment archive.
