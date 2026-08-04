@@ -173,4 +173,16 @@ excursion has not passed a bounded-excursion gate.
 6. Run `bun run test`.
 7. Never rewrite a completed run or Policy Artifact. Write into a temporary directory and publish atomically.
 
+## Local artifact hygiene
+
+Immutability does not imply Git storage. Raw trajectories, Training Runs,
+Research Sessions, generated Policies, Revisions, Hardware Bundles, Captures,
+Reviews, and similar execution products remain local unless an explicit
+artifact publication workflow exports them. Git owns the definitions needed
+to reproduce them and compact, reviewed summaries. The only exception is the
+bounded fixture catalog in `examples/artifact-fixtures.json`; it exists for
+tests and small offline demonstrations, not as an experiment archive. Run
+`bun run check:artifacts` before committing, and never widen its allowlist or
+size budget merely to make a generated experiment pass.
+
 Do not add placeholder packages. A package boundary must own a concrete lifecycle: TypeScript Core owns schemas/compilation/governance, CLI owns the public protocol, and Python Runtime owns MuJoCo execution and training.

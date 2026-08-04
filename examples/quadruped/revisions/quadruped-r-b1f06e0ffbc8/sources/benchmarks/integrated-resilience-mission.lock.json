@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "runtimeVersion": "0.2.0",
+  "runtimeSourceHash": "cdce83e5ea2d3b84f105928fadcbbf88797d10ddfc4d29906d9f58ba01c0e5bb",
+  "harnessSourceHash": "e9928bba5fdb57cb7e29ef320248e0ca556975ed1072809595f6c5aa75edafd5",
+  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "benchmarkId": "integrated-resilience-mission",
+  "benchmarkHash": "1a82966b315650c0de26ba255d328db380f7d552166f125915566c9da5425d93",
+  "baselineAssemblyHash": "b3ebe11b4d05040e754b939c6a1fb00edbf210778da98521b5eae39ce08875ab",
+  "baselineControllerHash": "1fd2d7da9fee0d7516c01e4f6c9f70dba5c589dd440ac84554bddbaf3ec1c2d3",
+  "objectiveHash": "88a11bb7da85581eeec1772d2d6a21328531cdca579b3571add5b38f43c6220d",
+  "cases": [
+    {
+      "id": "impact-left-exact",
+      "taskHash": "b86d33239cf0eed7f65f93003465efcd6c50bba55cc199e395404d49dce7cdab",
+      "scenarioHash": "ce47f2e1ccdd8af0ef22fe7112493d4ba71325ec0a3e70863994b78f0627c082",
+      "seed": 7201,
+      "weight": 1
+    },
+    {
+      "id": "impact-right-exact",
+      "taskHash": "b86d33239cf0eed7f65f93003465efcd6c50bba55cc199e395404d49dce7cdab",
+      "scenarioHash": "0631af7f80784112f549623e580cabed4f435ad761c0b2878912e571e840b71c",
+      "seed": 7202,
+      "weight": 1
+    },
+    {
+      "id": "impact-left-degraded",
+      "taskHash": "b86d33239cf0eed7f65f93003465efcd6c50bba55cc199e395404d49dce7cdab",
+      "scenarioHash": "9504eb047101dce65d694fcaaa08573747fc3a1554d5352f3c81e0c00a8edea4",
+      "seed": 7203,
+      "weight": 1
+    },
+    {
+      "id": "impact-right-degraded",
+      "taskHash": "b86d33239cf0eed7f65f93003465efcd6c50bba55cc199e395404d49dce7cdab",
+      "scenarioHash": "e6e4b7fdad0a459c689d7d1dbca9513f352c769739ebd717809c69d0ce9d6cc8",
+      "seed": 7204,
+      "weight": 1
+    }
+  ],
+  "lockHash": "127e3a42c2a168f80a1a92a278f09e7be003f85f72c3031ba9ef3b535c9cbd60"
+}

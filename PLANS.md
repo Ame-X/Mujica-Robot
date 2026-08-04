@@ -21,6 +21,7 @@ There is normally one active capability Plan. Follow-on work gets a new Plan ins
 
 | Plan | Outcome | Updated |
 | --- | --- | --- |
+| [Repository artifact hygiene](plans/repository-artifact-hygiene.md) | Keep Mujica cloneable by separating reproducible source from local immutable evidence while retaining a bounded offline test-fixture catalog. | 2026-08-05 |
 | [Articulated delay-resilience loop](plans/articulated-delay-resilience-loop.md) | Remove delayed-observation left/right recovery regressions using complete no-reset Mission evidence and bounded Controller/RL authority. | 2026-07-25 |
 | [Self-righting capability and morphology study](plans/self-righting-capability.md) | Prove recovery from front, back, and side resting poses, comparing the current rigid body with an articulated torso before adding a waist to the robot design. | 2026-07-24 |
 

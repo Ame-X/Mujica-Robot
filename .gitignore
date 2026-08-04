@@ -9,6 +9,28 @@ dist/
 **/.mujica/design-analyses/
 **/.mujica/design-studies/
 **/.mujica/design-probes/
+**/.mujica/design-series/
+**/.mujica/evaluation-cache/
+
+# Immutable execution evidence is local data, not repository source. A small,
+# explicit fixture catalog remains tracked for tests; updating it requires an
+# intentional `git add -f` plus the repository artifact audit.
+**/runs/*
+**/research-runs/*
+**/training-runs/*
+**/training-research-runs/*
+**/development-reviews/*
+**/development-work-orders/*
+**/policies/*
+**/revisions/*
+**/policy-revisions/*
+**/hardware-bundles/*
+**/hardware-captures/*
+**/hardware-verifications/*
+**/calibration-runs/*
+**/reflex-searches/*
+**/authority-counterfactuals/*
+**/twin-audits/*
 __pycache__/
 *.pyc
 .venv/

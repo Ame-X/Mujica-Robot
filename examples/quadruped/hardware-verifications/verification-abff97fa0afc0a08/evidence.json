@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "target": "spatial-dry-run",
+  "bundleHash": "ef5a0b5f2415b990d0863ef03e61d8a7d907c24ba54c616ae21ad0316bed392e",
+  "environment": "dry-run",
+  "device": {
+    "vendor": "Mujica",
+    "model": "Protocol simulator",
+    "serial": "simulated"
+  },
+  "observationContractHash": "2ff56dd62b5e01bcf72998c7fdebc3753b182881f19a9e7fe87349a92684f38f",
+  "actionContractHash": "5e8053eb0aa413c0d86c163bf1691b8672d12d136870233b5fd97d7945a82bf7",
+  "driverHash": "10610ef238b1dfb0c3fe1830c1a936766475f19b61400d00f7b8dded0bde9f1d",
+  "startedAt": "2026-07-23T13:43:26.501501Z",
+  "endedAt": "2026-07-23T13:43:26.504990Z",
+  "samples": 250,
+  "maximumObservedLatencyMs": 0.043334,
+  "maximumObservedStateAgeMs": 0.0,
+  "missedDeadlines": 0,
+  "maximumConsecutiveMissesObserved": 0,
+  "emergencyStops": 1,
+  "emergencyStopAcknowledgements": 1,
+  "decisionDeadlineRejections": 1,
+  "deviceHealthSamples": 250,
+  "deviceHealthTrips": 1,
+  "passed": true,
+  "operator": "automated protocol conformance",
+  "notes": "Serialization, sequence, Observation/Action/device-health shape, authored over-temperature trip, handshake identity, and emergency-stop shape only; no physical hardware was present."
+}
