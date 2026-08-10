@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "solo12-in-motion-impact-parameter-policy",
+  "name": "Frozen Solo12 in-motion impact-parameter policy",
+  "kind": "policy",
+  "policy": "solo12-in-motion-impact-parameter-d9a7049ffa6384f4",
+  "deterministic": true,
+  "execution": {
+    "kind": "deterministic-actor-hold-v1",
+    "periodSteps": 20,
+    "phaseSteps": 0,
+    "hold": "zero-order-hold"
+  }
+}

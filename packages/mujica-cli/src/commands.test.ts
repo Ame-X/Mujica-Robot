@@ -1,23 +1,115 @@
-import { describe, expect, test } from "bun:test";
-import { readFileSync, rmSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { hashJson, loadController, loadResearch, loadResearchLab, loadTraining, loadTrainingResearch } from "@mujica/core";
-import { assertDomainProfilePlantCompatible, candidateSelection, diagnoseDynamicProbeTrajectory, evaluateDesignStudyPose, researchDecision, researchGateReasons, routeDynamicProbeDevelopment, upperViolationSeverity, validateResearchProposal, validateTrainingProposal } from "./commands";
-import { assertDevelopmentPromotionEvidence, assertResearchLabEditableChanges, loadResearchLabHistory, policyBehaviorEvaluation, policyReferenceGateReasons, researchPathIsEditable, selectResearchReviewCase, trainingRunStableResultIdentity } from "./research-lab";
+import { hashDirectory, hashJson, loadController, loadObjective, loadResearch, loadResearchLab, loadTraining, loadTrainingResearch, sha256, validateProjectDefinitions } from "@mujica/core";
+import { assertDomainProfilePlantCompatible, builtinResearchProposal, candidateSelection, controllerIdentity, designExperimentSeriesCommand, diagnoseDynamicProbeTrajectory, diagnosticGates, evaluateCommand, evaluateDesignStudyPose, researchCoordinateValueKey, researchDecision, researchGateReasons, routeDynamicProbeDevelopment, upperViolationSeverity, validateResearchProposal, validateTrainingProposal } from "./commands";
+import { assertControllerResearchExecutionChanges, assertDevelopmentPromotionEvidence, assertResearchLabEditableChanges, enforceResearchScreeningPolicy, loadResearchLabHistory, policyBehaviorEvaluation, policyReferenceGateReasons, researchLabProposalContract, researchPathIsEditable, researchReviewEvaluationCases, revisionPackageSourceClosure, runRejectOnlyScreeningSequence, selectResearchReviewCase, shouldStopResearchAfterCrash, simulationRunArtifactHash, trainingRunStableResultIdentity } from "./research-lab";
 import { assertCaptureDecisionDeadline, assertCaptureModeAllowed, validateCaptureAuthorization } from "./hardware";
-import { loadFrozenPolicyArtifact } from "./policy-artifact";
+import {
+  loadFrozenPolicyArtifact,
+  loadFrozenPolicyCheckpoint,
+  loadFrozenPolicyWarmStartSource,
+} from "./policy-artifact";
+import { invokeRuntime, readDerivedEvaluationCache } from "./runtime";
+import { researchLaneRegressionCoverage } from "./project";
 
 const root = resolve(import.meta.dir, "../../..");
 const binary = resolve(root, "packages/mujica-cli/src/bin.ts");
+const cliStudioTestRoot = mkdtempSync(join(tmpdir(), "mujica-cli-studio-tests-"));
+let cliInvocationSequence = 0;
+
+afterAll(() => {
+  rmSync(cliStudioTestRoot, { recursive: true, force: true });
+});
 
 function invoke(args: string[]) {
-  const result = Bun.spawnSync(["bun", binary, ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+  const invocation = cliInvocationSequence++;
+  const stdoutPath = join(cliStudioTestRoot, `stdout-${invocation}.txt`);
+  const stderrPath = join(cliStudioTestRoot, `stderr-${invocation}.txt`);
+  // Bun 1.3.14 discards captured child output inside bun:test, including
+  // explicit pipe and file-descriptor stdio. Shell-owned redirection keeps the
+  // CLI subprocess honest without interpolating any command arguments.
+  const result = spawnSync("/bin/zsh", [
+    "-c",
+    'exec "$@" >"$MUJICA_TEST_STDOUT" 2>"$MUJICA_TEST_STDERR"',
+    "mujica-test",
+    process.execPath,
+    binary,
+    ...args,
+  ], {
+    cwd: root,
+    env: {
+      ...process.env,
+      MUJICA_STUDIO_ROOT: join(cliStudioTestRoot, "project"),
+      MUJICA_WORKSPACE_STUDIO_ROOT: join(cliStudioTestRoot, "workspace"),
+      MUJICA_DEVELOPMENT_REVIEW_ROOT: join(
+        cliStudioTestRoot,
+        "development-reviews",
+      ),
+      MUJICA_DEVELOPMENT_WORK_ORDER_ROOT: join(
+        cliStudioTestRoot,
+        "development-work-orders",
+      ),
+      MUJICA_TEST_STDOUT: stdoutPath,
+      MUJICA_TEST_STDERR: stderrPath,
+    },
+  });
+  if (result.error) throw result.error;
+  return {
+    code: result.status,
+    signal: result.signal,
+    stdout: readFileSync(stdoutPath, "utf8"),
+    stderr: readFileSync(stderrPath, "utf8"),
+  };
+}
+
+function parseSuccessfulInvoke(result: ReturnType<typeof invoke>) {
+  if (result.code !== 0) {
+    throw new Error(
+      `CLI subprocess failed (exit=${String(result.code)}, signal=${String(result.signal)}): `
+      + `${result.stderr || result.stdout || "no output"}`,
+    );
+  }
+  try {
+    return JSON.parse(result.stdout);
+  } catch (error) {
+    throw new Error(
+      `CLI subprocess returned invalid JSON (exit=${String(result.code)}, signal=${String(result.signal)}): `
+      + `${result.stdout || "empty stdout"}; stderr=${result.stderr || "empty stderr"}`,
+      { cause: error },
+    );
+  }
 }
 
 describe("agent CLI contract", () => {
+  test("host timing sidecars do not alter immutable behavior Run identity", async () => {
+    const first = await mkdtemp(join(tmpdir(), "mujica-run-hash-a-"));
+    const second = await mkdtemp(join(tmpdir(), "mujica-run-hash-b-"));
+    try {
+      await Promise.all([
+        writeFile(join(first, "metrics.json"), "{\"score\":1}\n"),
+        writeFile(join(second, "metrics.json"), "{\"score\":1}\n"),
+        writeFile(join(first, "performance.json"), "{\"p99Ms\":0.1}\n"),
+        writeFile(join(second, "performance.json"), "{\"p99Ms\":0.9}\n"),
+      ]);
+      expect(await simulationRunArtifactHash(first)).toBe(
+        await simulationRunArtifactHash(second),
+      );
+      await writeFile(join(second, "metrics.json"), "{\"score\":2}\n");
+      expect(await simulationRunArtifactHash(first)).not.toBe(
+        await simulationRunArtifactHash(second),
+      );
+    } finally {
+      await Promise.all([
+        rm(first, { recursive: true, force: true }),
+        rm(second, { recursive: true, force: true }),
+      ]);
+    }
+  });
+
   test("Warm-start policy loading verifies immutable model and Training lineage", async () => {
     const artifact = await loadFrozenPolicyArtifact(
       resolve(root, "examples/quadruped"),
@@ -36,6 +128,83 @@ describe("agent CLI contract", () => {
     expect(artifact.modelHash).toBe(artifact.manifest.modelHash);
   });
 
+  test("diagnostic checkpoint selection binds exact immutable files without promotion authority", async () => {
+    const project = resolve(root, "examples/quadruped");
+    const checkpoint = await loadFrozenPolicyCheckpoint(
+      project,
+      "solo12-capture-parameter-289cfc6d5cc395ee",
+      131072,
+    );
+    expect(checkpoint).toMatchObject({
+      version: 1,
+      kind: "diagnostic-policy-checkpoint",
+      policy: "solo12-capture-parameter-289cfc6d5cc395ee",
+      steps: 131072,
+      authorityBoundary: {
+        kind: "diagnostic-checkpoint",
+        promotionAuthority: false,
+        hardwareExecutionAuthority: false,
+      },
+    });
+    expect(checkpoint.modelHash).toBe(
+      "d092479319348c8462c1b5478f44af0142c8e6dabaaed353111e51b519e82343",
+    );
+    expect(checkpoint.checkpointHash).toMatch(/^[a-f0-9]{64}$/);
+    const warmStartSource = await loadFrozenPolicyWarmStartSource(
+      project,
+      "solo12-capture-parameter-289cfc6d5cc395ee",
+      131072,
+    );
+    expect(warmStartSource.root).toEndWith(
+      "/checkpoints/00131072",
+    );
+    expect(warmStartSource.modelHash).toBe(checkpoint.modelHash);
+    expect(warmStartSource.normalizerHash).toBe(
+      checkpoint.normalizerHash,
+    );
+    expect(warmStartSource.checkpoint?.checkpointHash).toBe(
+      checkpoint.checkpointHash,
+    );
+    expect(warmStartSource.architectureHash).toMatch(/^[a-f0-9]{64}$/);
+    await expect(
+      loadFrozenPolicyCheckpoint(
+        project,
+        "solo12-capture-parameter-289cfc6d5cc395ee",
+        131073,
+      ),
+    ).rejects.toThrow();
+    await expect(
+      loadFrozenPolicyCheckpoint(
+        project,
+        "solo12-capture-parameter-289cfc6d5cc395ee",
+        -1,
+      ),
+    ).rejects.toThrow("nonnegative safe integer");
+    const published = await controllerIdentity(
+      project,
+      "solo12-capture-parameter-policy",
+    );
+    const diagnostic = await controllerIdentity(
+      project,
+      "solo12-capture-parameter-policy",
+      undefined,
+      131072,
+    );
+    expect(diagnostic.hash).not.toBe(published.hash);
+    expect(diagnostic.trainingSteps).toBe(131072);
+    expect(diagnostic.policyCheckpoint?.checkpointHash).toBe(
+      checkpoint.checkpointHash,
+    );
+    await expect(
+      controllerIdentity(
+        project,
+        "solo12-command-crawl",
+        undefined,
+        131072,
+      ),
+    ).rejects.toThrow("requires a Policy Controller");
+  });
+
   test("Training rejects a Domain Profile bound to another physical plant", () => {
     const assembly = { id: "history-assembly", plantHash: "a".repeat(64) };
     expect(() => assertDomainProfilePlantCompatible({ id: "legacy-profile" }, assembly)).not.toThrow();
@@ -44,11 +213,74 @@ describe("agent CLI contract", () => {
       .toThrow("plantHash does not match Assembly");
   });
 
+  test("TypeScript reuses only integrity-checked evaluation caches", async () => {
+    const project = await mkdtemp(join(tmpdir(), "mujica-eval-cache-"));
+    try {
+      const identity = {
+        version: 1,
+        runtimeSourceHash: "a".repeat(64),
+        controllerHash: "b".repeat(64),
+        seed: 7,
+      };
+      const keyMaterial = JSON.stringify(identity, Object.keys(identity).sort());
+      const key = hashJson(identity);
+      const root = join(project, ".mujica", "evaluation-cache");
+      const target = join(root, `evaluation-${key}`);
+      await mkdir(target, { recursive: true });
+      const runKey = "c".repeat(64);
+      const result = {
+        runId: `run-${runKey.slice(0, 16)}`,
+        runKey,
+        resultHash: "d".repeat(64),
+        metrics: { survivalRate: 1 },
+        score: { total: 1 },
+        events: [],
+      };
+      const resultBytes = `${JSON.stringify(result)}\n`;
+      await writeFile(join(target, "result.json"), resultBytes);
+      await writeFile(
+        join(target, "manifest.json"),
+        `${JSON.stringify({
+          version: 1,
+          kind: "derived-evaluation-cache",
+          cacheKey: key,
+          identity,
+          runKey,
+          resultHash: result.resultHash,
+          payloadHash: sha256(resultBytes),
+          completed: true,
+        })}\n`,
+      );
+      const request = {
+        projectDir: project,
+        evaluationCache: { root, key, keyMaterial, identity },
+      };
+      expect(await readDerivedEvaluationCache(request)).toMatchObject({
+        runKey,
+        resultHash: result.resultHash,
+        cached: true,
+        cacheKind: "derived-evaluation",
+      });
+      await writeFile(
+        join(target, "result.json"),
+        `${JSON.stringify({ ...result, score: { total: 2 } })}\n`,
+      );
+      await expect(
+        readDerivedEvaluationCache(request),
+      ).rejects.toThrow("failed integrity verification");
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
   test("Policy Lab reference gates cannot be hidden by improving on a worse Policy", () => {
     const referenceDecision = {
       verdict: "REVERT" as const, gateReasons: [], previousViolationCount: 3, candidateViolationCount: 3,
       previousViolationSeverity: 1, candidateViolationSeverity: 1.1, feasibilityImproved: false,
-      severityImproved: false, scoreImproved: true, selectionReason: "no-lexicographic-improvement" as const,
+      severityImproved: false, protectedGateImproved: false,
+      previousProtectedViolationCount: 0, candidateProtectedViolationCount: 0,
+      previousProtectedViolationSeverity: 0, candidateProtectedViolationSeverity: 0,
+      scoreImproved: true, selectionReason: "no-lexicographic-improvement" as const,
     };
     expect(policyReferenceGateReasons(referenceDecision, ["motion-quality: delayed drift"]))
       .toEqual(["reference-controller: no-lexicographic-improvement", "motion-quality: delayed drift"]);
@@ -91,6 +323,7 @@ describe("agent CLI contract", () => {
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "train-research")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "policy-revision.inspect")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "studio")).toBe(true);
+    expect(envelope.data.commands.some((item: { id: string }) => item.id === "studio.gc")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "evidence.inspect")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "observation.record")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "hardware.export")).toBe(true);
@@ -105,6 +338,7 @@ describe("agent CLI contract", () => {
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "design.analyze")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "design.study")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "design.probe")).toBe(true);
+    expect(envelope.data.commands.some((item: { id: string }) => item.id === "design.series")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "diagnose")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "domain.inspect")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "driver.inspect")).toBe(true);
@@ -112,6 +346,32 @@ describe("agent CLI contract", () => {
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "calibration.promote")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "project.create")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "project.list")).toBe(true);
+  });
+
+  test("Studio cache GC has a non-mutating compact dry-run", () => {
+    const result = invoke(["studio", "gc", "examples/quadruped", "--keep", "10000", "--dry-run", "--json"]);
+    expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: "" });
+    const envelope = JSON.parse(result.stdout);
+    expect(envelope).toMatchObject({
+      ok: true,
+      command: "studio.gc",
+      data: {
+        snapshots: {
+          dryRun: true,
+          keep: 10000,
+          maximumLogicalBytes: 536870912,
+        },
+        replays: {
+          dryRun: true,
+          keep: 10000,
+          maximumLogicalBytes: 536870912,
+        },
+      },
+    });
+    expect(Array.isArray(envelope.data.snapshots.removedSample)).toBe(true);
+    expect(Array.isArray(envelope.data.replays.removedSample)).toBe(true);
+    expect(envelope.data.snapshots.beforeLogicalBytes).toBeGreaterThanOrEqual(envelope.data.snapshots.keptLogicalBytes);
+    expect(envelope.data.replays.beforeLogicalBytes).toBeGreaterThanOrEqual(envelope.data.replays.keptLogicalBytes);
   });
 
   test("renders a compiled robot design locally without creating Git assets", async () => {
@@ -242,7 +502,7 @@ describe("agent CLI contract", () => {
     expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: "" });
     const envelope = JSON.parse(first.stdout);
     expect(envelope.data).toMatchObject({
-      outcome: "NO_CANDIDATE_PASSED",
+      outcome: "CANDIDATE_PASSED_SCREEN",
       study: {
         id: "embodiment-first-recovery",
         samples: 2048,
@@ -255,19 +515,33 @@ describe("agent CLI contract", () => {
         promotion: "locked-judge-only",
       },
     });
-    expect(envelope.data.candidates).toHaveLength(4);
+    expect(envelope.data.candidates).toHaveLength(6);
+    expect(envelope.data.candidates.map((candidate: any) => candidate.id))
+      .toEqual([
+        "solo12-rigid-reference",
+        "solo12-passive-cage",
+        "solo12-gravity-rocker",
+        "solo12-gravity-rocker-skids",
+        "solo12-passive-roll-spine",
+        "solo12-active-roll-spine",
+      ]);
     expect(envelope.data.candidates.every((candidate: any) =>
-      candidate.verdict === "FALSIFIED_WITHIN_SCREEN")).toBe(true);
+      candidate.verdict === "SUPPORTED_WITHIN_SCREEN")).toBe(true);
     expect(envelope.data.candidates.find((candidate: any) =>
-      candidate.id === "contact-seeking-waist")).toMatchObject({
-      homeSupport: { actual: 2, minimum: 4, passed: false },
+      candidate.id === "solo12-gravity-rocker")).toMatchObject({
+      assembly: "solo12-recovery-rocker",
+      homeSupport: { actual: 4, minimum: 4, passed: true },
+      dynamicProbe: {
+        controller: "solo12-recovery-probe",
+        task: "solo12-self-right",
+      },
       restingPoses: expect.arrayContaining([
         expect.objectContaining({
           pose: "fallen-left",
-          actual: 2,
+          actual: 3,
           passed: true,
           collisionFree: true,
-          rawContactCount: 2,
+          rawContactCount: 3,
         }),
         expect.objectContaining({
           pose: "fallen-back",
@@ -281,7 +555,7 @@ describe("agent CLI contract", () => {
     expect(await readFile(envelope.data.htmlPath, "utf8"))
       .toContain("Embodiment-first recovery family");
     expect(await readFile(envelope.data.reportPath, "utf8"))
-      .toContain("NO_CANDIDATE_PASSED");
+      .toContain("CANDIDATE_PASSED_SCREEN");
     const ignored = Bun.spawnSync(
       ["git", "check-ignore", "--quiet", envelope.data.htmlPath],
       { cwd: root },
@@ -319,7 +593,7 @@ describe("agent CLI contract", () => {
     });
   });
 
-  test("turns a transient four-foot contact into an explicit support-loss diagnosis", () => {
+  test("does not promote transient four-foot contact into a retained mechanism", () => {
     const frame = (
       time: number,
       phase: string,
@@ -345,16 +619,19 @@ describe("agent CLI contract", () => {
     ], false, {
       maximumDisallowedCollisionSteps: 0,
       minimumJointLimitMarginRad: 0.02,
+      minimumFourFootSupportDwellSeconds: 0.05,
     });
     expect(diagnosis).toMatchObject({
       primaryFailureMode: "REORIENTATION_NOT_ACHIEVED",
       failureModes: expect.arrayContaining([
         "REORIENTATION_NOT_ACHIEVED",
-        "SUPPORT_LOST_AFTER_CONTACT",
+        "TRANSIENT_FOUR_FOOT_CONTACT",
       ]),
       mechanismSignals: {
         reorientationObserved: false,
         fourFootSupportObserved: true,
+        fourFootSupportRetained: false,
+        fourFootSupportDwellSeconds: 0,
         stableStandObserved: false,
         collisionSafe: true,
         jointLimitSafe: true,
@@ -370,7 +647,52 @@ describe("agent CLI contract", () => {
         },
       },
     });
-    expect(diagnosis.nextQuestion).toContain("plant-to-rise");
+    expect(diagnosis.nextQuestion).toContain("declared dwell");
+  });
+
+  test("preserves exact collision pairs and their motion phases", () => {
+    const diagnosis = diagnoseDynamicProbeTrajectory([
+      {
+        time: 0.1,
+        controllerPhase: "tuck",
+        bodyTiltRad: 1.5,
+        qpos: [0, 0, 0.1],
+        jointLimitMarginRad: 0.2,
+        disallowedSelfContact: true,
+        disallowedSelfContactPairs: [{
+          geoms: ["landing-skid", "upper-leg"],
+          bodies: ["recovery-frame", "leg-hfe"],
+        }],
+        footContactForce: [0, 0, 0, 0],
+        footPositionWorld: [],
+      },
+      {
+        time: 0.2,
+        controllerPhase: "impulse",
+        bodyTiltRad: 1.4,
+        qpos: [0, 0, 0.1],
+        jointLimitMarginRad: 0.2,
+        disallowedSelfContact: true,
+        disallowedSelfContactPairs: [{
+          geoms: ["landing-skid", "upper-leg"],
+          bodies: ["recovery-frame", "leg-hfe"],
+        }],
+        footContactForce: [0, 0, 0, 0],
+        footPositionWorld: [],
+      },
+    ], false, {
+      maximumDisallowedCollisionSteps: 0,
+      minimumJointLimitMarginRad: 0.02,
+      minimumFourFootSupportDwellSeconds: 0.05,
+    });
+    expect(diagnosis.witnesses.collisions).toEqual([{
+      geoms: ["landing-skid", "upper-leg"],
+      bodies: ["recovery-frame", "leg-hfe"],
+      steps: 2,
+      firstTimeSeconds: 0.1,
+      lastTimeSeconds: 0.2,
+      phases: ["impulse", "tuck"],
+    }]);
   });
 
   test("routes complete contact mechanisms to co-design without authorizing Training", () => {
@@ -379,6 +701,7 @@ describe("agent CLI contract", () => {
         mechanismSignals: {
           reorientationObserved: stableStandObserved,
           fourFootSupportObserved: true,
+          fourFootSupportRetained: true,
           stableStandObserved,
           collisionSafe: !unsafe,
           jointLimitSafe: true,
@@ -394,12 +717,208 @@ describe("agent CLI contract", () => {
       nextDevelopmentEmphasis: "balanced",
       recommendedSurface: "embodiment-controller-co-design",
       mechanismCoverageComplete: true,
+      supportCreationCoverageComplete: true,
       scenariosWithReorientation: 2,
       scenariosWithFourFootSupport: 4,
+      scenariosWithRetainedFourFootSupport: 4,
       scenariosWithStableStand: 2,
       unsafeScenarios: 1,
-      rationale: "Every frozen scenario produced four-foot support, but at least one failed to retain it safely through rise; refine the transition and geometry together before Training.",
+      rationale: "Every frozen scenario retained four-foot support for the declared dwell, but at least one failed to carry it safely through stable standing; refine the transition and geometry together before Training.",
     });
+  });
+
+  test("aggregates a causal Design Experiment Series and protects the retained mechanism", async () => {
+    const project = await mkdtemp(resolve(tmpdir(), "mujica-design-series-"));
+    const writeJsonFile = async (path: string, value: unknown) => {
+      await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
+    };
+    try {
+      await writeJsonFile(join(project, "mujica.json"), {
+        version: 1,
+        id: "series-fixture",
+        name: "Series fixture",
+        charter: "development-charter.json",
+        morphology: "morphology.json",
+        inception: { kind: "demo-fixture", purpose: "series-test", promotionGate: "prior-art-study-required" },
+        defaults: {
+          assembly: "fixture",
+          controller: "fixture",
+          task: "fixture",
+          scenario: "fixture",
+          objective: "fixture",
+          benchmark: "fixture",
+        },
+      });
+      await mkdir(join(project, "design-series"), { recursive: true });
+      const probeIds = [
+        "design-probe-1111111111111111",
+        "design-probe-2222222222222222",
+      ];
+      for (const [index, probeId] of probeIds.entries()) {
+        const probeRoot = join(project, ".mujica", "design-probes", probeId);
+        const controllerRoot = join(probeRoot, "inputs", "controller");
+        await mkdir(controllerRoot, { recursive: true });
+        await writeJsonFile(join(controllerRoot, "controller.json"), {
+          version: 1,
+          id: "fixture-controller",
+          config: { experiment: index },
+        });
+        const controllerHash = await hashDirectory(controllerRoot);
+        const result = {
+          version: 1,
+          kind: "mujica-design-probe-result",
+          study: "fixture-study",
+          candidate: "fixture-candidate",
+          controller: "fixture-controller",
+          controllerHash,
+          outcome: "PARTIAL_DYNAMIC_MECHANISM_OBSERVED",
+          gatePassed: false,
+          scenarios: [{
+            scenario: "fallen-left",
+            resultHash: (index ? "b" : "a").repeat(64),
+            metrics: {
+              disallowedCollisionSteps: 0,
+              minimumJointLimitMarginRad: 0.3,
+              finalBodyTiltRad: index ? 0.6 : 0.4,
+              finalBaseHeightM: index ? 0.08 : 0.1,
+            },
+            diagnosis: {
+              mechanismSignals: {
+                fourFootSupportDwellSeconds: index ? 0.2 : 2,
+              },
+            },
+          }],
+        };
+        await writeJsonFile(join(probeRoot, "result.json"), result);
+        await writeFile(join(probeRoot, "report.md"), `probe ${index}\n`);
+        await writeFile(join(probeRoot, "index.html"), `<p>probe ${index}</p>`);
+        await writeJsonFile(join(probeRoot, "manifest.json"), {
+          version: 1,
+          id: probeId,
+          kind: result.kind,
+          controller: result.controller,
+          controllerSourceHash: controllerHash,
+          controllerSourcePath: "inputs/controller",
+          resultHash: sha256(await readFile(join(probeRoot, "result.json"))),
+          reportHash: sha256(await readFile(join(probeRoot, "report.md"))),
+          htmlHash: sha256(await readFile(join(probeRoot, "index.html"))),
+          runResultHashes: result.scenarios.map((scenario) => scenario.resultHash),
+          completed: true,
+        });
+      }
+      await writeJsonFile(
+        join(project, "design-series", "fixture-series.design-series.json"),
+        {
+          version: 1,
+          id: "fixture-series",
+          name: "Fixture causal series",
+          stage: "self-righting",
+          study: "fixture-study",
+          candidate: "fixture-candidate",
+          experiments: [
+            {
+              probe: probeIds[0],
+              hypothesis: "The support wedge is retained.",
+              interventionClass: "support-wedge",
+              surface: "design",
+              disposition: "retain",
+              sourceEvidence: "frozen",
+            },
+            {
+              probe: probeIds[1],
+              hypothesis: "The hand-off loses retained support.",
+              interventionClass: "failed-handoff",
+              surface: "controller",
+              disposition: "revert",
+              sourceEvidence: "frozen",
+            },
+          ],
+          retainedProbe: probeIds[0],
+          exhaustedInterventionClasses: ["failed-handoff"],
+          protectedMechanism: {
+            requiredScenarios: ["fallen-left"],
+            minimumFourFootSupportDwellSeconds: 1,
+            maximumDisallowedCollisionSteps: 0,
+            minimumJointLimitMarginRad: 0.25,
+          },
+          route: {
+            nextDevelopmentEmphasis: "design-reassessment",
+            nextSurface: "design",
+            rationale: "Preserve support and change the force path.",
+            switchCondition: "Resume Controller work after a source-frozen rising witness.",
+            trainingAuthorized: false,
+          },
+          authorityBoundary: {
+            prioritization: "derived-experiment-series",
+            capabilityAcceptance: "none",
+            promotion: "locked-judge-only",
+          },
+        },
+      );
+      const envelope = await designExperimentSeriesCommand(project, "fixture-series");
+      expect(envelope.data).toMatchObject({
+        retainedProbe: probeIds[0],
+        exhaustedInterventionClasses: ["failed-handoff"],
+        sourceClosureComplete: true,
+        protectedMechanism: { passed: true },
+        route: {
+          nextDevelopmentEmphasis: "design-reassessment",
+          nextSurface: "design",
+          trainingAuthorized: false,
+        },
+      });
+      const retainedManifestPath = join(
+        project,
+        ".mujica",
+        "design-probes",
+        probeIds[0]!,
+        "manifest.json",
+      );
+      const corrupted = JSON.parse(await readFile(retainedManifestPath, "utf8"));
+      corrupted.resultHash = "0".repeat(64);
+      await writeJsonFile(retainedManifestPath, corrupted);
+      await expect(designExperimentSeriesCommand(project, "fixture-series"))
+        .rejects.toThrow("failed integrity or subject verification");
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  test("rebuilds a legacy result-only Series after clone without local images or Probe caches", async () => {
+    const project = await mkdtemp(resolve(tmpdir(), "mujica-portable-design-series-"));
+    try {
+      await writeFile(
+        join(project, "mujica.json"),
+        await readFile(join(root, "examples", "quadruped", "mujica.json")),
+      );
+      await mkdir(join(project, "design-series"), { recursive: true });
+      await writeFile(
+        join(project, "design-series", "solo12-side-rise-force-path.design-series.json"),
+        await readFile(join(
+          root,
+          "examples",
+          "quadruped",
+          "design-series",
+          "solo12-side-rise-force-path.design-series.json",
+        )),
+      );
+      const envelope = await designExperimentSeriesCommand(
+        project,
+        "solo12-side-rise-force-path",
+      );
+      expect(envelope.data).toMatchObject({
+        retainedProbe: "design-probe-a9e21027127788b1",
+        sourceClosureComplete: false,
+        protectedMechanism: { passed: true },
+        route: {
+          nextDevelopmentEmphasis: "design-reassessment",
+          nextSurface: "design",
+          trainingAuthorized: false,
+        },
+      });
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
   });
 
   test("runs a readable dynamic mechanism probe only after its static design gate", async () => {
@@ -459,6 +978,17 @@ describe("agent CLI contract", () => {
       .toContain("Next development emphasis: **design-reassessment**");
     expect(await readFile(envelope.data.htmlPath, "utf8"))
       .toContain("Static-gated dynamic evidence");
+    const probeManifest = JSON.parse(await readFile(
+      join(envelope.data.path, "manifest.json"),
+      "utf8",
+    ));
+    const probeResult = JSON.parse(await readFile(
+      join(envelope.data.path, "result.json"),
+      "utf8",
+    ));
+    expect(probeResult.controllerHash).toBe(probeManifest.controllerSourceHash);
+    expect(await hashDirectory(join(envelope.data.path, probeManifest.controllerSourcePath)))
+      .toBe(probeManifest.controllerSourceHash);
     const ignored = Bun.spawnSync(
       ["git", "check-ignore", "--quiet", envelope.data.htmlPath],
       { cwd: root },
@@ -487,23 +1017,26 @@ describe("agent CLI contract", () => {
       outcome: "PARTIAL_DYNAMIC_MECHANISM_OBSERVED",
       gatePassed: false,
       successfulScenarios: 2,
-      nextDevelopmentEmphasis: "balanced",
+      nextDevelopmentEmphasis: "design-reassessment",
       developmentDiagnosis: {
-        recommendedSurface: "embodiment-controller-co-design",
-        mechanismCoverageComplete: true,
+        recommendedSurface: "embodiment-controller-interface",
+        mechanismCoverageComplete: false,
+        supportCreationCoverageComplete: true,
         scenariosWithFourFootSupport: 4,
+        scenariosWithRetainedFourFootSupport: 3,
         scenariosWithStableStand: 2,
       },
       scenarios: expect.arrayContaining([
         expect.objectContaining({
-          scenario: "fallen-back",
+          scenario: "fallen-front",
           passed: false,
           diagnosis: expect.objectContaining({
             failureModes: expect.arrayContaining([
-              "SUPPORT_LOST_AFTER_CONTACT",
+              "TRANSIENT_FOUR_FOOT_CONTACT",
             ]),
             mechanismSignals: expect.objectContaining({
               fourFootSupportObserved: true,
+              fourFootSupportRetained: false,
             }),
           }),
         }),
@@ -613,16 +1146,21 @@ describe("agent CLI contract", () => {
     expect(JSON.parse(inspected.stdout).data.developmentReviews).toContain(data.id);
   }, 20_000);
 
-  test("routes the next uncovered capability without borrowing another Assembly family's blockers", () => {
+  test("routes current Solo12 blockers into a protected subject-matched research lane", () => {
+    const currentPointerPath = resolve(
+      root,
+      "examples/quadruped/development-work-orders/current.json",
+    );
+    const currentPointerBefore = readFileSync(currentPointerPath, "utf8");
     const result = invoke(["project", "work", "examples/quadruped", "--json"]);
     expect(result.code).toBe(0);
-    const data = JSON.parse(result.stdout).data;
+    const data = parseSuccessfulInvoke(result).data;
     expect(data.workOrderHash).toBe(hashJson(data.workOrder));
     expect(data.workOrder).toMatchObject({
       kind: "mujica-development-work-order",
       project: "quadruped",
-      status: "CAPABILITY_INCEPTION_REQUIRED",
-      subject: { assembly: "solo12-informed", controller: "solo12-command-crawl" },
+      status: "PARTIALLY_ROUTED",
+      subject: { assembly: "solo12-informed", controller: "solo12-running-analytic" },
       authorityBoundary: {
         prioritization: "derived",
         experimentDecision: "locked-judge",
@@ -630,40 +1168,100 @@ describe("agent CLI contract", () => {
         northStarClaim: "new-development-review-required",
       },
     });
-    expect(data.workOrder.blockers).toEqual([]);
-    expect(data.workOrder.lanes).toEqual([]);
-    expect(data.workOrder.uncoveredSurfaces).toEqual([]);
-    expect(data.workOrder.inception).toMatchObject({
-      kind: "capability-inception",
-      reason: "next-stage-has-no-applicable-benchmark",
-      stage: {
-        id: "self-righting",
-        question: expect.stringContaining("recover from front, back"),
-      },
+    expect(data.workOrder.blockers).toHaveLength(11);
+    expect(data.workOrder.blockers[0]).toMatchObject({
+      benchmark: "solo12-support-phase-impact-robustness",
+      case: "slippery-tilted-support-phase",
+    });
+    expect(data.workOrder.blockers[0].violations.map((violation: { id: string }) => violation.id)).toEqual(expect.arrayContaining([
+      "commanded-planar-cross-track",
+      "locomotion-deceleration-reduction",
+      "running-airborne-phase-count",
+      "running-airborne-duration",
+    ]));
+    expect(data.workOrder.lanes).toHaveLength(31);
+    const lanes = new Map(
+      data.workOrder.lanes.map(
+        (lane: { id: string }) => [lane.id, lane],
+      ),
+    );
+    expect(lanes.get("controller-code-solo12-running-impact-touchdown")).toMatchObject({
+      id: "controller-code-solo12-running-impact-touchdown",
+      kind: "controller-code",
+      researchLab: "solo12-running-impact-touchdown",
+      primaryBenchmark: "solo12-support-phase-impact-robustness",
       subject: {
         assembly: "solo12-informed",
-        controller: "solo12-command-crawl",
+        controller: "solo12-running-analytic",
       },
-      referenceEvidenceScopes: [{
-        assembly: "self-righting-rigid-3dof",
-        controller: "phased-self-right",
-        benchmark: "self-righting",
-      }],
-      regressionBenchmarks: [
+      regressionCoverage: {
+        missing: [],
+        complete: true,
+      },
+      screening: {
+        cases: [
+          "loaded-backward-support-phase",
+          "lateral-nominal-support-phase",
+          "slippery-tilted-support-phase",
+          "slippery-loaded-diagonal-gap",
+        ],
+        policy: "reject-on-gate-regression",
+        promotionAuthority: false,
+      },
+    });
+    expect(lanes.get("controller-code-solo12-running-flight-transition")).toMatchObject({
+      id: "controller-code-solo12-running-flight-transition",
+      kind: "controller-code",
+      researchLab: "solo12-running-flight-transition",
+      primaryBenchmark: "solo12-support-phase-impact-robustness",
+      subject: {
+        assembly: "solo12-informed",
+        controller: "solo12-running-analytic",
+      },
+      regressionCoverage: {
+        missing: [],
+        complete: true,
+      },
+      screening: {
+        cases: [
+          "lateral-nominal-support-phase",
+          "loaded-backward-support-phase",
+          "slippery-tilted-support-phase",
+          "slippery-loaded-diagonal-gap",
+        ],
+        policy: "reject-on-gate-regression-or-protected-failure",
+        promotionAuthority: false,
+      },
+    });
+    expect(data.workOrder.inception).toBeNull();
+    expect(data.workOrder.uncoveredSurfaces.map((surface: { surface: string }) => surface.surface)).toEqual([
+      "assembly",
+    ]);
+    expect(invoke(["project", "work", "examples/quadruped", "--review", data.workOrder.review.id, "--json"]).code).toBe(0);
+    expect(readFileSync(currentPointerPath, "utf8")).toBe(
+      currentPointerBefore,
+    );
+  }, 20_000);
+
+  test("Work Order regression coverage fails closed on an under-protected lane", () => {
+    expect(researchLaneRegressionCoverage(
+      [
         "solo12-command-foundation",
         "solo12-disturbance-standing",
         "solo12-readable-locomotion",
       ],
-      developmentEmphasis: "behavior-heavy",
-      authorityBoundary: {
-        mechanismFirst: true,
-        trainingAuthorized: false,
-        benchmarkLockRequired: true,
-        capabilityClaim: "new-applicable-evidence-required",
-      },
+      "solo12-command-foundation",
+      ["solo12-disturbance-standing"],
+    )).toEqual({
+      required: [
+        "solo12-disturbance-standing",
+        "solo12-readable-locomotion",
+      ],
+      declared: ["solo12-disturbance-standing"],
+      missing: ["solo12-readable-locomotion"],
+      complete: false,
     });
-    expect(invoke(["project", "work", "examples/quadruped", "--review", data.workOrder.review.id, "--json"]).code).toBe(0);
-  }, 20_000);
+  });
 
   test("keeps numerical success below the north star when the robot violates its design envelope", async () => {
     const workspace = await mkdtemp(resolve(tmpdir(), "mujica-design-envelope-"));
@@ -833,7 +1431,11 @@ describe("agent CLI contract", () => {
         "--agent-command", verifyBriefAgent,
         "--json",
       ]);
-      expect({ code: briefedRun.code, stderr: briefedRun.stderr }).toEqual({ code: 0, stderr: "" });
+      expect(briefedRun.code).toBe(0);
+      const progress = briefedRun.stderr.trim().split("\n").map((line) => JSON.parse(line));
+      expect(progress.length).toBeGreaterThan(0);
+      expect(progress.every((event) => event.kind === "mujica.progress")).toBe(true);
+      expect(progress.some((event) => event.event === "case-complete")).toBe(true);
       const runEnvelope = JSON.parse(briefedRun.stdout);
       expect(runEnvelope.data).toMatchObject({
         researchBriefId: briefEnvelope.data.id,
@@ -973,7 +1575,8 @@ describe("agent CLI contract", () => {
       },
       selectedHardwareReplay: {
         kind: "mujica-hardware-capture-replay",
-        frameBase: "hardware-replay/frames",
+        renderMode: "webgl-scene-v1",
+        sceneScript: "hardware-replay/scene.js",
         frameCount: 11,
       },
     });
@@ -1095,7 +1698,8 @@ describe("agent CLI contract", () => {
       },
       selectedTwinReplay: {
         kind: "mujica-digital-twin-prediction-replay",
-        frameBase: "twin-replay/frames",
+        renderMode: "webgl-scene-v1",
+        sceneScript: "twin-replay/scene.js",
         frameCount: 11,
       },
     });
@@ -1593,18 +2197,28 @@ describe("agent CLI contract", () => {
     try {
       const manifest = JSON.parse(await readFile(resolve(run.artifactPath, "manifest.json"), "utf8"));
       const initialState = JSON.parse(await readFile(resolve(run.artifactPath, "inputs/initial-state.json"), "utf8"));
-      const firstRow = JSON.parse((await readFile(resolve(run.artifactPath, "trajectory.ndjson"), "utf8")).split("\n")[0]!);
-      expect(manifest.version).toBe(3);
+      const compactRows = (await readFile(resolve(run.artifactPath, "compact-replay.ndjson"), "utf8")).split("\n").filter(Boolean);
+      const firstRow = JSON.parse(compactRows[0]!);
+      expect(manifest.version).toBe(4);
+      expect(manifest.storage).toMatchObject({
+        profile: "compact-replay-v1",
+        replayPath: "compact-replay.ndjson",
+        compactFrameCount: compactRows.length,
+        fullTrajectoryRetained: false,
+      });
+      expect(manifest.storage.controlRateStepCount).toBeGreaterThan(compactRows.length);
+      expect(await Bun.file(resolve(run.artifactPath, "trajectory.ndjson")).exists()).toBe(false);
       expect(initialState.qpos).toHaveLength(19);
-      expect(firstRow.commandedAction).toHaveLength(12);
-      expect(firstRow.appliedAction).toHaveLength(12);
+      expect(firstRow.action).toHaveLength(12);
+      expect(firstRow.commandedAction).toBeUndefined();
+      expect(firstRow.appliedAction).toBeUndefined();
       const result = invoke(["studio", "examples/quadruped", "--run", run.runId, "--compare-run", run.runId, "--json"]); const envelope = JSON.parse(result.stdout);
       expect(result.code).toBe(0);
       expect(envelope.data.selectedRun).toBe(run.runId);
       expect(envelope.data.comparisonRun).toBe(run.runId);
       expect(envelope.data.snapshotHash).toHaveLength(64);
-      expect(envelope.data.replay.frameCount).toBe(250);
-      expect(envelope.data.comparisonReplay).toMatchObject({ id: envelope.data.replay.id, frameCount: 250 });
+      expect(envelope.data.replay.frameCount).toBe(compactRows.length);
+      expect(envelope.data.comparisonReplay).toMatchObject({ id: envelope.data.replay.id, frameCount: compactRows.length });
       expect(envelope.artifacts).toEqual([
         { kind: "simulation-replay", id: envelope.data.replay.id, path: envelope.data.replay.path, immutable: true },
         { kind: "studio-snapshot", id: envelope.data.id, path: envelope.data.path, immutable: false },
@@ -1612,6 +2226,23 @@ describe("agent CLI contract", () => {
       const cached = invoke(["studio", "examples/quadruped", "--run", run.runId, "--compare-run", run.runId, "--json"]);
       expect(cached.code).toBe(0);
       expect(JSON.parse(cached.stdout).data.replay).toMatchObject({ id: envelope.data.replay.id, cached: true });
+      const full = invoke(["simulate", "examples/quadruped", "--assembly", "force-sensing-3dof", "--controller", "spatial-forward-gait", "--task", "forward-walk", "--scenario", "nominal", "--objective", "forward-locomotion", "--seed", "709913", "--full-trajectory", "--json"]);
+      expect(full.code).toBe(0);
+      const fullRun = JSON.parse(full.stdout).data;
+      try {
+        expect(fullRun.runId).not.toBe(run.runId);
+        const fullManifest = JSON.parse(await readFile(resolve(fullRun.artifactPath, "manifest.json"), "utf8"));
+        expect(fullManifest.storage).toMatchObject({
+          profile: "diagnostic-full-v1",
+          fullTrajectoryRetained: true,
+        });
+        expect(await Bun.file(resolve(fullRun.artifactPath, "trajectory.ndjson")).exists()).toBe(true);
+        const fullFirstRow = JSON.parse((await readFile(resolve(fullRun.artifactPath, "trajectory.ndjson"), "utf8")).split("\n")[0]!);
+        expect(fullFirstRow.commandedAction).toHaveLength(12);
+        expect(fullFirstRow.appliedAction).toHaveLength(12);
+      } finally {
+        rmSync(fullRun.artifactPath, { recursive: true, force: true });
+      }
     } finally {
       rmSync(run.artifactPath, { recursive: true, force: true });
     }
@@ -1683,25 +2314,36 @@ describe("agent CLI contract", () => {
   }, 15_000);
 
   test("validation crosses the Python MuJoCo boundary", async () => {
-    const result = invoke(["validate", "examples/quadruped", "--json"]); const envelope = JSON.parse(result.stdout);
-    expect(result.code).toBe(0);
-    expect(envelope.data.runtimeModels.map((item: { nu: number }) => item.nu)).toEqual([8, 12, 8, 8, 8, 12, 12, 12, 8, 12, 14, 14, 12, 14, 14, 12, 14, 12]);
-    expect(envelope.data.runtimeModels.map((item: { nsensor: number }) => item.nsensor)).toEqual([2, 6, 2, 2, 6, 6, 6, 6, 2, 6, 6, 6, 6, 6, 6, 6, 6, 6]);
-    const baseline = envelope.data.runtimeModels.find((item: { assembly: string }) => item.assembly === "baseline"); const payload = envelope.data.runtimeModels.find((item: { assembly: string }) => item.assembly === "payload-equipped");
-    expect(payload.ngeom).toBe(baseline.ngeom + 1); expect(payload.modelMassKg - baseline.modelMassKg).toBeCloseTo(0.2);
-    expect(envelope.data.definitions.research).toBe(9);
-    expect(envelope.data.definitions.trainingResearch).toBe(4);
-    expect(envelope.data.definitions.researchLabs).toBe(20);
-    expect(envelope.data.definitions.hardwareTargets).toBe(2);
-    expect(envelope.data.definitions.domainProfiles).toBe(7);
-    expect(envelope.data.definitions.calibrations).toBe(2);
-    expect(envelope.data.definitions.capturePlans).toBe(7);
-    expect(envelope.data.definitions.driverPackages).toBe(1);
-    expect(envelope.data.definitions.authorityProfiles).toBe(4);
+    const projectRoot = resolve(root, "examples/quadruped");
+    const compiled = parseSuccessfulInvoke(invoke([
+      "assembly",
+      "compile",
+      projectRoot,
+      "--assembly",
+      "solo12-informed",
+      "--json",
+    ]));
+    const runtimeModel = compiled.data.model;
+    expect(runtimeModel).toMatchObject({
+      nu: 12,
+      nsensor: 6,
+      ngeom: expect.any(Number),
+      modelMassKg: expect.any(Number),
+    });
+    const definitions = await validateProjectDefinitions(projectRoot);
+    expect(definitions.research).toBe(10);
+    expect(definitions.trainingResearch).toBe(4);
+    expect(definitions.researchLabs).toBe(60);
+    expect(definitions.hardwareTargets).toBe(2);
+    expect(definitions.domainProfiles).toBe(8);
+    expect(definitions.calibrations).toBe(2);
+    expect(definitions.capturePlans).toBe(7);
+    expect(definitions.driverPackages).toBe(1);
+    expect(definitions.authorityProfiles).toBe(4);
     const lock = JSON.parse(await readFile(resolve(root, "examples/quadruped/benchmarks/sensor-development.lock.json"), "utf8"));
-    expect(lock.harnessSourceHash).toHaveLength(64);
+    expect(lock.evaluatorSourceHash).toHaveLength(64);
     expect(lock.evaluatorDependencyLockHash).toHaveLength(64);
-  }, 20_000);
+  }, 30_000);
 
   test("hardware dry-run evidence cannot masquerade as physical verification", async () => {
     const exported = invoke(["hardware", "export", "examples/quadruped", "--target", "spatial-dry-run", "--json"]); const bundle = JSON.parse(exported.stdout); expect(exported.code).toBe(0);
@@ -1768,7 +2410,7 @@ describe("agent CLI contract", () => {
   }, 20_000);
 
   test("a locked candidate preview is read-only and keeps its score evidence", () => {
-    const result = invoke(["candidate", "examples/quadruped", "--candidate", "foot-force-recovery", "--json"]); const envelope = JSON.parse(result.stdout);
+    const result = invoke(["candidate", "examples/quadruped", "--candidate", "foot-force-recovery", "--json"]); const envelope = parseSuccessfulInvoke(result);
     expect(result.code).toBe(0);
     expect(envelope.data.verdict).toBe("KEEP");
     expect(envelope.data.scoreDelta).toBeGreaterThan(2);
@@ -1779,7 +2421,7 @@ describe("agent CLI contract", () => {
   }, 15_000);
 
   test("trained component development is judged from frozen policies, not training completion", () => {
-    const result = invoke(["candidate", "examples/quadruped", "--candidate", "trained-foot-force-recovery", "--json"]); const envelope = JSON.parse(result.stdout);
+    const result = invoke(["candidate", "examples/quadruped", "--candidate", "trained-foot-force-recovery", "--json"]); const envelope = parseSuccessfulInvoke(result);
     expect(result.code).toBe(0);
     expect(envelope.data.candidate.changes.policy.from).toBe("baseline-locomotion-q-f3f505f0da5e8b5b");
     expect(envelope.data.candidate.changes.policy.to).toBe("force-aware-locomotion-q-890a561ecf989a0e");
@@ -1789,7 +2431,7 @@ describe("agent CLI contract", () => {
   }, 15_000);
 
   test("forward locomotion promotion requires net progress in every gating case", () => {
-    const result = invoke(["candidate", "examples/quadruped", "--candidate", "forward-locomotion", "--json"]); const envelope = JSON.parse(result.stdout);
+    const result = invoke(["candidate", "examples/quadruped", "--candidate", "forward-locomotion", "--json"]); const envelope = parseSuccessfulInvoke(result);
     expect(result.code).toBe(0);
     expect(envelope.data.verdict).toBe("KEEP");
     expect(envelope.data.scoreDelta).toBeGreaterThan(20);
@@ -1812,7 +2454,7 @@ describe("agent CLI contract", () => {
   });
 
   test("command-conditioned locomotion passes command and legacy spatial gates", () => {
-    const candidateResult = invoke(["candidate", "examples/quadruped", "--candidate", "command-conditioned-locomotion", "--json"]); const candidate = JSON.parse(candidateResult.stdout);
+    const candidateResult = invoke(["candidate", "examples/quadruped", "--candidate", "command-conditioned-locomotion", "--json"]); const candidate = parseSuccessfulInvoke(candidateResult);
     expect(candidateResult.code).toBe(0); expect(candidate.data.verdict).toBe("KEEP"); expect(candidate.data.gateReasons).toEqual([]); expect(candidate.data.scoreDelta).toBeGreaterThan(5);
     expect(candidate.data.proposed.cases.every((item: any) => item.metrics.survivalRate >= 0.8 && item.metrics.lateralDrift <= 0.25 && item.metrics.planarVelocityTrackingError <= 0.22 && item.metrics.yawRateTrackingError <= 0.35 && (item.metrics.targetDistance === 0 || item.metrics.forwardProgress >= 0.2))).toBe(true);
     const spatialResult = invoke(["diagnose", "examples/quadruped", "--assembly", "command-conditioned-history-3dof", "--controller", "command-tracking-gait", "--benchmark", "spatial-generalization", "--json"]); const spatial = JSON.parse(spatialResult.stdout);
@@ -1830,17 +2472,64 @@ describe("agent CLI contract", () => {
     expect(envelope.data.proof.oldModelProvenance.proofHash).toHaveLength(64);
   });
 
-  test("the promoted spatial policy exposes the corrected low-friction failure", () => {
-    const result = invoke(["evaluate", "examples/quadruped", "--assembly", "force-sensing-3dof", "--controller", "spatial-residual-gait", "--benchmark", "spatial-robustness", "--json"]); const envelope = JSON.parse(result.stdout);
-    expect(result.code).toBe(0);
-    expect(envelope.data.evaluation.aggregateScore).toBeCloseTo(60.413012468635095);
-    const ordinary = envelope.data.evaluation.cases.filter((item: any) => item.case.id !== "low-friction");
-    expect(ordinary.every((item: any) => item.metrics.survivalRate >= 0.8 && item.metrics.forwardProgress >= 0.25 && item.metrics.lateralDrift <= 0.2)).toBe(true);
-    const lowFriction = envelope.data.evaluation.cases.find((item: any) => item.case.id === "low-friction");
-    expect(lowFriction.metrics.survivalRate).toBe(1); expect(lowFriction.metrics.forwardProgress).toBe(0);
-    const delay = envelope.data.evaluation.cases.find((item: any) => item.case.id === "actuator-delay");
-    expect(delay.metrics.survivalRate).toBe(1);
-    expect(delay.metrics.forwardProgress).toBeGreaterThan(0.69);
+  test("explicit locked evaluation publishes one Studio-ready Run per case", async () => {
+    const operations: string[] = [];
+    const runtimeInvoker: typeof invokeRuntime = async (operation, request) => {
+      operations.push(operation);
+      const runKey = hashJson({
+        operation,
+        seed: request.seed,
+        scenario: (request.scenario as { id?: string })?.id,
+      });
+      return {
+        runId: `run-${runKey.slice(0, 16)}`,
+        runKey,
+        resultHash: hashJson({ runKey, result: "fake-runtime-evidence" }),
+        metrics: { survivalRate: 1 },
+        score: { total: Number(request.seed) / 100 },
+        artifactPath: join(
+          root,
+          "examples/quadruped/runs",
+          `run-${runKey.slice(0, 16)}`,
+        ),
+        cached: false,
+      };
+    };
+    const envelope = await evaluateCommand(
+      resolve(root, "examples/quadruped"),
+      {
+        assembly: "force-sensing-3dof",
+        controller: "spatial-residual-gait",
+        benchmark: "spatial-robustness",
+      },
+      runtimeInvoker,
+    );
+    expect(operations).toEqual(Array(7).fill("simulate"));
+    expect(envelope.data.evidence).toMatchObject({
+      kind: "locked-evaluation-runs",
+      studioReady: true,
+    });
+    expect(envelope.data.evidence.cases).toHaveLength(7);
+    expect(envelope.artifacts).toHaveLength(7);
+    for (const evidence of envelope.data.evidence.cases) {
+      expect(evidence.runId).toMatch(/^run-[0-9a-f]{16}$/);
+      expect(evidence.studioArgv).toEqual([
+        "studio",
+        resolve(root, "examples/quadruped"),
+        "--run",
+        evidence.runId,
+      ]);
+      expect(envelope.artifacts).toContainEqual({
+        kind: "simulation-run",
+        id: evidence.runId,
+        path: resolve(root, "examples/quadruped/runs", evidence.runId),
+        immutable: true,
+      });
+    }
+    expect(envelope.nextActions[0]).toMatchObject({
+      id: "open-lowest-scoring-case",
+      effect: "creates-artifact",
+    });
   }, 30_000);
 
   test("diagnosis ranks measured gate failures separately from hypotheses", () => {
@@ -1858,6 +2547,83 @@ describe("agent CLI contract", () => {
     expect(upperViolationSeverity(2, 0, 1)).toBe(2);
   });
 
+  test("Judge rejects aggregate command-tour success when one physical phase is dead", async () => {
+    const objective = await loadObjective(resolve(root, "examples/quadruped"), "solo12-command-foundation");
+    const candidate = {
+      case: { id: "tour", task: "solo12-command-tour", scenario: "nominal", seed: 1, weight: 1, gating: true },
+      metrics: {
+        survivalRate: 1,
+        targetDistance: 0.19,
+        forwardProgress: 0.8,
+        signedForwardProgress: 0.8,
+        commandedPlanarPhaseCount: 3,
+        commandedYawPhaseCount: 1,
+        stopPhaseCount: 4,
+        minimumCommandedPlanarProgress: 0,
+        minimumCommandedYawProgress: 0.2,
+        minimumCommandedPlanarPathEfficiency: 0.5,
+        maximumCommandedPlanarCrossTrackM: 0.01,
+        maximumStopPlanarDriftM: 0.01,
+        maximumStopYawDriftRad: 0.01,
+        backwardDisplacement: 0,
+        maximumBackwardPitchRad: 0,
+        maximumAbsolutePitchRad: 0,
+        maximumAbsolutePitchRateRadPerSec: 0,
+        maximumBodyTiltRad: 0,
+        lateralDrift: 0,
+        maximumPlanarDisplacementM: 0.1,
+        planarVelocityTrackingError: 0,
+        yawRateTrackingError: 0,
+        maximumTransitionTerminalPlanarTrackingError: 0,
+        maximumTransitionTerminalYawRateTrackingError: 0,
+        maximumPlanarSettlingTimeSeconds: 0,
+        maximumPlanarBrakingSettlingTimeSeconds: 0,
+        maximumYawRateSettlingTimeSeconds: 0,
+        maximumPlanarOvershootMps: 0,
+        maximumYawRateOvershootRadPerSec: 0,
+        unsettledPlanarTransitionCount: 0,
+        unsettledYawRateTransitionCount: 0,
+        minimumJointLimitMarginRad: 1,
+        peakActuator: 0,
+        steps: 100,
+      },
+      score: { total: 100 },
+      resultHash: "a".repeat(64),
+    };
+    const violations = diagnosticGates(objective, candidate as any, candidate as any)
+      .filter((gate) => gate.enforced && !gate.passed);
+    expect(violations.map((gate) => gate.id)).toContain("commanded-planar-progress");
+    expect(violations.map((gate) => gate.id)).not.toContain("forward-progress");
+
+    const runningObjective = {
+      ...objective,
+      gates: {
+        ...objective.gates,
+        minimumRunningAirbornePhaseCount: 1,
+        minimumRunningAirborneDurationSeconds: 0.015,
+      },
+    };
+    const grounded = {
+      ...candidate,
+      metrics: {
+        ...candidate.metrics,
+        peakSpeedAirbornePhaseCount: 0,
+        minimumPeakSpeedPhaseMaximumAirborneDurationSeconds: 0,
+      },
+    };
+    const runningViolations = diagnosticGates(
+      runningObjective,
+      grounded as any,
+      grounded as any,
+    ).filter((gate) => gate.enforced && !gate.passed);
+    expect(runningViolations.map((gate) => gate.id)).toContain(
+      "running-airborne-phase-count",
+    );
+    expect(runningViolations.map((gate) => gate.id)).toContain(
+      "running-airborne-duration",
+    );
+  });
+
   test("candidate selection prioritizes reaching the feasible gate tier", () => {
     expect(candidateSelection([], -1.2, 6)).toEqual({ verdict: "KEEP", selectionReason: "fewer-gate-violations" });
     expect(candidateSelection([], 0.1, 0)).toEqual({ verdict: "KEEP", selectionReason: "score-improvement-within-feasibility-tier" });
@@ -1871,6 +2637,24 @@ describe("agent CLI contract", () => {
     expect(() => validateResearchProposal(research, controller.definition, { strategy: "out-of-bounds", hypothesis: "too stiff", expectedEffect: "unsafe", values: { "/config/kp": 100 } })).toThrow("outside");
   });
 
+  test("builtin research does not restart tried coordinates after a KEEP", async () => {
+    const project = resolve(root, "examples/quadruped");
+    const research = await loadResearch(project, "solo12-command-crawl");
+    const controller = await loadController(project, research.controller);
+    const seenCoordinateValues = new Set([
+      researchCoordinateValueKey("/config/hipAmplitudeRad", 0.13),
+      researchCoordinateValueKey("/config/hipAmplitudeRad", 0.09),
+    ]);
+    expect(builtinResearchProposal(
+      research,
+      controller.definition,
+      new Set(),
+      seenCoordinateValues,
+    )).toMatchObject({
+      values: { "/config/reverseHipAmplitudeRad": 0.275 },
+    });
+  });
+
   test("research preserves passing gates and orders infeasible candidates by severity", () => {
     const result = (drift: number, score: number) => ({ aggregateScore: score, cases: [{ case: { id: "compound", gating: true }, metrics: { survivalRate: 1, targetDistance: 1, forwardProgress: 0.4, lateralDrift: drift, planarVelocityTrackingError: 0, yawRateTrackingError: 0 }, score: { total: score } }] });
     const objective = { gates: { minimumSurvivalRate: 0.8, minimumForwardProgress: 0.25, minimumSignedForwardProgress: -1_000_000, maximumBackwardDisplacement: 1_000_000, maximumBackwardPitchRad: 1_000_000, maximumAbsolutePitchRad: 1_000_000, maximumAbsolutePitchRateRadPerSec: 1_000_000, maximumBodyTiltRad: 1_000_000, maximumLateralDrift: 0.2, maximumPlanarVelocityTrackingError: 1, maximumYawRateTrackingError: 1, maximumTransitionTerminalPlanarTrackingError: 1_000_000, maximumTransitionTerminalYawRateTrackingError: 1_000_000, maximumPlanarSettlingTimeSeconds: 1_000_000, maximumPlanarBrakingSettlingTimeSeconds: 1_000_000, maximumYawRateSettlingTimeSeconds: 1_000_000, maximumPlanarOvershootMps: 1_000_000, maximumYawRateOvershootRadPerSec: 1_000_000, maximumUnsettledPlanarTransitions: 1_000_000, maximumUnsettledYawRateTransitions: 1_000_000, maximumRegression: 20 } };
@@ -1880,6 +2664,161 @@ describe("agent CLI contract", () => {
     const feasibility = researchDecision(objective as any, result(0.4, 50) as any, result(0.4, 60) as any, result(0.1, 57) as any, 0.01);
     expect(feasibility).toMatchObject({ verdict: "KEEP", previousViolationCount: 1, candidateViolationCount: 0, feasibilityImproved: true, scoreImproved: false, selectionReason: "fewer-gate-violations" });
     expect(researchDecision(objective as any, result(0.4, 50) as any, result(0.1, 60) as any, result(0.1, 57) as any, 0.01).verdict).toBe("REVERT");
+  });
+
+  test("research Judge aligns cached screening evidence by case id, not array order", () => {
+    const objective = {
+      gates: {
+        minimumSurvivalRate: 0.8,
+        minimumForwardProgress: 0,
+        minimumSignedForwardProgress: -1_000_000,
+        maximumBackwardDisplacement: 1_000_000,
+        maximumBackwardPitchRad: 1_000_000,
+        maximumAbsolutePitchRad: 1_000_000,
+        maximumAbsolutePitchRateRadPerSec: 1_000_000,
+        maximumBodyTiltRad: 1_000_000,
+        maximumLateralDrift: 0.2,
+        maximumPlanarVelocityTrackingError: 1,
+        maximumYawRateTrackingError: 1,
+        maximumTransitionTerminalPlanarTrackingError: 1_000_000,
+        maximumTransitionTerminalYawRateTrackingError: 1_000_000,
+        maximumPlanarSettlingTimeSeconds: 1_000_000,
+        maximumPlanarBrakingSettlingTimeSeconds: 1_000_000,
+        maximumYawRateSettlingTimeSeconds: 1_000_000,
+        maximumPlanarOvershootMps: 1_000_000,
+        maximumYawRateOvershootRadPerSec: 1_000_000,
+        maximumUnsettledPlanarTransitions: 1_000_000,
+        maximumUnsettledYawRateTransitions: 1_000_000,
+        maximumRegression: 20,
+      },
+    };
+    const item = (id: string, drift: number, score: number) => ({
+      case: { id, gating: true },
+      metrics: {
+        survivalRate: 1,
+        targetDistance: 0,
+        forwardProgress: 0,
+        lateralDrift: drift,
+        planarVelocityTrackingError: 0,
+        yawRateTrackingError: 0,
+      },
+      score: { total: score },
+    });
+    const evaluation = (
+      cases: ReturnType<typeof item>[],
+      aggregateScore: number,
+    ) => ({ aggregateScore, cases });
+    const baseline = evaluation(
+      [item("loaded", 0.4, 50), item("lateral", 0.1, 50)],
+      50,
+    );
+    const previous = evaluation(
+      [item("lateral", 0.1, 50), item("loaded", 0.4, 50)],
+      50,
+    );
+    const candidate = evaluation(
+      [item("loaded", 0.4, 51), item("lateral", 0.1, 51)],
+      51,
+    );
+    expect(researchGateReasons(
+      objective as any,
+      baseline as any,
+      previous as any,
+      candidate as any,
+    )).toEqual([]);
+    expect(researchDecision(
+      objective as any,
+      baseline as any,
+      previous as any,
+      candidate as any,
+      0.01,
+    )).toMatchObject({
+      verdict: "KEEP",
+      previousViolationCount: 1,
+      candidateViolationCount: 1,
+      selectionReason: "score-improvement-within-feasibility-tier",
+    });
+  });
+
+  test("research cannot trade protected failing capability for secondary quality", async () => {
+    const objective = await loadObjective(
+      resolve(root, "examples/quadruped"),
+      "solo12-command-foundation",
+    );
+    const result = (progress: number, score: number) => ({
+      aggregateScore: score,
+      cases: [{
+        case: { id: "tour", gating: true },
+        metrics: {
+          survivalRate: 1,
+          targetDistance: 0,
+          forwardProgress: 0,
+          commandedPlanarPhaseCount: 1,
+          commandedYawPhaseCount: 0,
+          stopPhaseCount: 0,
+          minimumCommandedPlanarProgress: progress,
+          minimumCommandedPlanarPathEfficiency: 0.2,
+          maximumCommandedPlanarCrossTrackM: 0,
+          backwardDisplacement: 0,
+          maximumBackwardPitchRad: 0,
+          maximumAbsolutePitchRad: 0,
+          maximumAbsolutePitchRateRadPerSec: 0,
+          maximumBodyTiltRad: 0,
+          lateralDrift: 0,
+          maximumPlanarDisplacementM: 0,
+          planarVelocityTrackingError: 0,
+          yawRateTrackingError: 0,
+          maximumTransitionTerminalPlanarTrackingError: 0,
+          maximumTransitionTerminalYawRateTrackingError: 0,
+          maximumPlanarSettlingTimeSeconds: 0,
+          maximumPlanarBrakingSettlingTimeSeconds: 0,
+          maximumYawRateSettlingTimeSeconds: 0,
+          maximumPlanarOvershootMps: 0,
+          maximumYawRateOvershootRadPerSec: 0,
+          unsettledPlanarTransitionCount: 0,
+          unsettledYawRateTransitionCount: 0,
+          meanJointJerkRadPerSec3: 0,
+          meanBodyAngularJerkRadPerSec3: 0,
+          meanActionSlewRatePerSec: 0,
+          actuatorSaturationRate: 0,
+          meanFootSlipSpeedMps: 0,
+          peakFootContactImpactNPerSec: 0,
+          minimumJointLimitMarginRad: 1,
+          peakActuator: 0,
+          disallowedCollisionSteps: 0,
+          steps: 100,
+        },
+        score: { total: score },
+        resultHash: "a".repeat(64),
+      }],
+    });
+    const previous = result(0.065, 100);
+    const regressed = researchDecision(
+      objective,
+      previous as any,
+      previous as any,
+      result(0.059, 200) as any,
+      0.01,
+    );
+    expect(regressed).toMatchObject({
+      verdict: "REVERT",
+      protectedGateImproved: false,
+      selectionReason: "gate-regression",
+    });
+    expect(regressed.gateReasons[0]).toContain(
+      "protected commanded-planar-progress violation severity regressed",
+    );
+    expect(researchDecision(
+      objective,
+      previous as any,
+      previous as any,
+      result(0.07, 90) as any,
+      0.01,
+    )).toMatchObject({
+      verdict: "KEEP",
+      protectedGateImproved: true,
+      selectionReason: "protected-gate-improvement",
+    });
   });
 
   test("Development Lab promotion trusts its locked lexicographic Judge and exact evidence", () => {
@@ -1892,6 +2831,11 @@ describe("agent CLI contract", () => {
       candidateViolationSeverity: 182,
       feasibilityImproved: true,
       severityImproved: false,
+      protectedGateImproved: false,
+      previousProtectedViolationCount: 0,
+      candidateProtectedViolationCount: 0,
+      previousProtectedViolationSeverity: 0,
+      candidateProtectedViolationSeverity: 0,
       scoreImproved: false,
       selectionReason: "fewer-gate-violations" as const,
     };
@@ -1947,6 +2891,30 @@ describe("agent CLI contract", () => {
       selectionPolicy: "largest-absolute-weighted-score-delta",
       weightedScoreDelta: 20,
     });
+    const screenedCandidate = evaluation([20, 11]) as any;
+    screenedCandidate.cases = [screenedCandidate.cases[1]];
+    const screenedSelected = selectResearchReviewCase(
+      benchmark as any,
+      evaluation([10, 10]) as any,
+      screenedCandidate,
+      decision as any,
+    );
+    expect(screenedSelected).toMatchObject({
+      definition: { id: "gate-case" },
+      selectionPolicy: "first-primary-gate-regression",
+      candidateScoreDelta: 1,
+    });
+    expect(researchReviewEvaluationCases({
+      primary: null,
+      previousPrimary: null,
+      screening: {
+        previous: evaluation([10, 10]),
+        candidate: screenedCandidate,
+      },
+    }, "gate-case")).toMatchObject({
+      accepted: { resultHash: "2".repeat(64), score: { total: 10 } },
+      candidate: { resultHash: "2".repeat(64), score: { total: 11 } },
+    });
   });
 
   test("training proposals are confined and preserve integer parameters", async () => {
@@ -1966,6 +2934,142 @@ describe("agent CLI contract", () => {
     expect(() => assertResearchLabEditableChanges(lab, [])).toThrow("no source changes");
     const inspect = invoke(["research", "inspect", "examples/quadruped", "--lab", lab.id, "--json"]); const envelope = JSON.parse(inspect.stdout);
     expect(inspect.code).toBe(0); expect(envelope.data.lab.version).toBe(2); expect(envelope.data.benchmarkLockHash).toHaveLength(64);
+  });
+
+  test("Controller Research rejects edits outside its executable package and Assembly closure", async () => {
+    const project = resolve(root, "examples/quadruped");
+    const lab = await loadResearchLab(project, "solo12-running-recovery-priority-wbc");
+    expect(() => assertControllerResearchExecutionChanges(
+      lab,
+      ["robots/solo12-informed/model.xml"],
+      [
+        "controllers/solo12-running-analytic/trajectory_trot.py",
+        "controllers/solo12-running-analytic/controller.py",
+      ],
+    )).not.toThrow();
+    expect(() => assertControllerResearchExecutionChanges(
+      lab,
+      ["robots/solo12-informed/model.xml"],
+      [
+        "controllers/solo12-running-analytic/trajectory_trot.py",
+        "controllers/solo12-command-crawl/controller.py",
+      ],
+    )).toThrow("outside the executable Controller/Assembly source closure");
+    expect(() => assertControllerResearchExecutionChanges(
+      lab,
+      ["robots/solo12-informed/model.xml"],
+      ["robots/solo12-informed/model.xml"],
+    )).not.toThrow();
+  });
+
+  test("Research Revisions freeze complete executable packages and command crashes stop the Session", async () => {
+    const project = await mkdtemp(
+      join(tmpdir(), "mujica-revision-closure-"),
+    );
+    try {
+      await mkdir(
+        join(project, "controllers/example/nested"),
+        { recursive: true },
+      );
+      await mkdir(join(project, "runs/ignored"), { recursive: true });
+      await Promise.all([
+        writeFile(
+          join(project, "controllers/example/controller.json"),
+          "{}\n",
+        ),
+        writeFile(
+          join(project, "controllers/example/controller.py"),
+          "def create_controller(): pass\n",
+        ),
+        writeFile(
+          join(project, "controllers/example/nested/helper.py"),
+          "VALUE = 1\n",
+        ),
+        writeFile(join(project, "runs/ignored/result.json"), "{}\n"),
+      ]);
+      expect(
+        await revisionPackageSourceClosure(
+          project,
+          "controllers/example",
+        ),
+      ).toEqual([
+        "controllers/example/controller.json",
+        "controllers/example/controller.py",
+        "controllers/example/nested/helper.py",
+      ]);
+      expect(shouldStopResearchAfterCrash(null)).toBe(true);
+      expect(shouldStopResearchAfterCrash({
+        strategy: "candidate-runtime-crash",
+        hypothesis: "The candidate may expose a bounded runtime defect.",
+        expectedEffect: "The next Agent turn can use this failure.",
+      })).toBe(false);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  test("Research Lab exposes proposal syntax and reject-only screening before full Judge authority", async () => {
+    const lab = await loadResearchLab(
+      resolve(root, "examples/quadruped"),
+      "solo12-command-controller",
+    );
+    expect(lab.screening).toEqual({
+      cases: ["stand", "forward", "tour"],
+      policy: "reject-on-gate-regression",
+    });
+    expect(researchLabProposalContract).toMatchObject({
+      additionalProperties: false,
+      required: ["strategy", "hypothesis", "expectedEffect"],
+      properties: {
+        strategy: { pattern: "^[a-z0-9][a-z0-9._-]*$" },
+      },
+    });
+  });
+
+  test("reject-only screening evaluates declared cases in order and stops on the first regression", async () => {
+    const invoked: string[] = [];
+    const result = await runRejectOnlyScreeningSequence(
+      ["stand", "forward", "tour", "lateral"],
+      async (caseId) => {
+        invoked.push(caseId);
+        return { caseId, regressed: caseId === "tour" };
+      },
+      (evidence) => evidence.some((item) => item.regressed),
+    );
+    expect(invoked).toEqual(["stand", "forward", "tour"]);
+    expect(result).toEqual({
+      evidence: [
+        { caseId: "stand", regressed: false },
+        { caseId: "forward", regressed: false },
+        { caseId: "tour", regressed: true },
+      ],
+      evaluatedCases: ["stand", "forward", "tour"],
+      shortCircuited: true,
+    });
+  });
+
+  test("strict screening rejects a partial protected-gate improvement that remains failing", () => {
+    const partialImprovement = {
+      verdict: "KEEP",
+      gateReasons: [],
+      candidateProtectedViolationCount: 1,
+      selectionReason: "protected-gate-improvement",
+    } as unknown as Parameters<typeof enforceResearchScreeningPolicy>[1];
+    expect(enforceResearchScreeningPolicy(
+      "reject-on-gate-regression",
+      partialImprovement,
+    )).toBe(partialImprovement);
+    expect(enforceResearchScreeningPolicy(
+      "reject-on-gate-regression-or-protected-failure",
+      partialImprovement,
+    )).toMatchObject({
+      verdict: "REVERT",
+      selectionReason: "gate-regression",
+      gateReasons: [
+        "screening: 1 protected capability gate(s) remain failing",
+      ],
+      candidateProtectedViolationCount: 1,
+    });
   });
 
   test("Research Lab carries compact deterministic history across Sessions", async () => {

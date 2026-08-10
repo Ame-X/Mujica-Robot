@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-hybrid-residual-ppo",
+  "name": "Solo12 teacher-residual locomotion and balance PPO",
+  "kind": "ppo",
+  "entry": "trainer.py",
+  "model": "model.py"
+}

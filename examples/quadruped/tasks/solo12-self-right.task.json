@@ -1,0 +1,22 @@
+{
+  "version": 4,
+  "id": "solo12-self-right",
+  "name": "Recover the Solo12 family from a frozen resting fall",
+  "durationSeconds": 8,
+  "controlHz": 500,
+  "healthyHeight": [0.02, 0.55],
+  "terminateOnFall": false,
+  "compatibleAssemblies": ["solo12-informed", "solo12-recovery-cage", "solo12-recovery-rocker", "solo12-recovery-rocker-skids", "solo12-recovery-spine-roll", "solo12-recovery-spine-active"],
+  "motionCommand": {
+    "frame": "world",
+    "linearVelocityMps": [0, 0],
+    "yawRateRadPerSec": 0
+  },
+  "recoveryTarget": {
+    "minimumBaseHeightM": 0.2,
+    "maximumBodyTiltRad": 0.35,
+    "maximumLinearSpeedMps": 0.15,
+    "maximumAngularSpeedRadPerSec": 0.4,
+    "holdSeconds": 0.5
+  }
+}

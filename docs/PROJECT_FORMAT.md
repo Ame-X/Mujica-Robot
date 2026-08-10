@@ -52,9 +52,10 @@ project points `inception.kind = prior-art-study` at a typed study. A Harness
 smoke project declares `inception.kind = demo-fixture`, a narrow purpose, and
 the fixed `prior-art-study-required` promotion gate. Validation checks the
 research source ledger, exact inspected commits and paths, per-layer openness,
-reuse decision, attribution boundary, and human-review requirement. Demo
-fixtures may compile and simulate but cannot receive autonomous Development
-Work Orders.
+question-led discovery tracks, supplemental primary evidence, broad-search stop
+condition, known unknowns, refresh triggers, reuse decision, attribution
+boundary, and human-review requirement. Demo fixtures may compile and simulate
+but cannot receive autonomous Development Work Orders.
 
 `development-charter.json` freezes the project's proposition, operational
 domain, exclusions, capability stages, north-star stage/Benchmark, human-review
@@ -89,11 +90,21 @@ V1 Component configuration uses a closed primitive JSON schema and explicit `{{c
 
 A Component may use top-level `fragment`, structural `mountFragment`, or both. Robot Base MJCF exposes an intentional structural slot with `<!-- MUJICA_MOUNT:<mount-id> -->`; the compiler inserts a selected Component's mount fragment there and rejects missing, duplicate, unknown, incompatible, or multiply occupied exclusive slots. See [Structural Mount slots](design/structural-mount-slots.md).
 
-Every Program Controller declares an `interface.requiredObservations` named subset and a complete ordered `interface.actionChannels` output contract. Each entry fixes its flat size; Action entries also fix numeric bounds. Core checks the interface against a compiled Assembly before Runtime invocation and across project defaults, Benchmark baselines, Candidates, Research definitions, and Hardware Targets. Policy Controllers retain the stronger exact contract hashes stored in their immutable Policy Artifact. See [Program Controller interface contract](design/program-controller-interface.md).
+Every Program Controller declares an `interface.requiredObservations` named subset and a complete ordered `interface.actionChannels` output contract. Each entry fixes its flat size; Action entries also fix numeric bounds. Core checks the interface against a compiled Assembly before Runtime invocation and across project defaults, Benchmark baselines, Candidates, Research definitions, and Hardware Targets. A plant-aware Program Controller may additionally declare a `deterministic-multi-rate-v1` execution schedule. Runtime calls due estimator/planner/WBC stages from its exact integer callback counter and the Controller returns one Action on every actuator tick; the same schedule applies in simulation, Training priors, frozen residual Policies, reflex search, and Hardware Capture. Policy Controllers retain the stronger exact contract hashes stored in their immutable Policy Artifact. They may declare `deterministic-actor-hold-v1` with a positive integer period, mandatory step-zero phase, and explicit zero-order hold; only the raw neural output is held while safety gates, transforms, Program priors, and actuator callbacks remain live. See [Program Controller interface contract](design/program-controller-interface.md).
 
 Task v2 carries one explicit constant episode `motionCommand`: world-frame planar linear velocity in metres per second and body-frame yaw rate in radians per second. Task v3 carries 1–16 control-grid-aligned command segments and exposes only the active segment through the same Observation channel. Task v4 is a zero-command recovery contract with a stable-standing height, yaw-invariant tilt, root-speed, and uninterrupted-dwell target. Task v5 combines scheduled mission intent and recovery, with a fixed control-grid-aligned mobility measurement boundary. A Controller receives motion intent only when its Assembly includes the zero-mass `motion-command-input` Runtime Component. Trajectory evidence records command beside measured motion, and the evaluator compares yaw against free-joint angular velocity rather than the unrelated vertical linear velocity. See [Motion command contract](design/motion-command-contract.md), [Self-righting capability](design/self-righting-capability.md), and [Behavior supervision](design/behavior-supervision.md).
 
-Scenarios may define seeded initial joint-position and joint-velocity noise in addition to observation noise, friction, payload, lateral push, and actuator delay. An optional exact `initialBasePose` freezes world position and a normalized MuJoCo `wxyz` quaternion for resting-pose and recovery cases. Scenario sliding friction is applied to every MuJoCo contact geometry so a low-friction case cannot become inert through geom-pair combination. Objectives may score clipped forward progress while independently gating signed target-direction progress, maximum backward displacement, signed backward pitch, absolute pitch, and absolute pitch rate; a surviving robot that slides or tumbles backward therefore cannot pass as stationary. They may also gate final drift, maximum Episode-relative planar displacement, planar/yaw tracking, transition terminal error, settling, braking-only settling, overshoot, unsettled-transition counts, stability recovery/time/dwell/final pose, joint-limit margin, peak actuator command, and disallowed self-contact. Trajectory rows retain commanded/measured motion, signed pitch/pitch rate, stability-target occupancy, joint-limit margin, self-contact state, and an optional per-foot contact-force vector for deployable diagnosis. Runtime distinguishes standing, disturbance recovery, and fallen-pose self-righting even when they share one stability envelope. Benchmark cases default to `gating: true`; `gating: false` keeps a known challenge in aggregate scoring without claiming it as a release gate. A Benchmark may list `compatibleAssemblies`; the baseline must be included. When omitted, only the baseline Assembly is eligible for Development Review. See [Traction recovery](design/traction-recovery.md) and [Solo12 disturbance standing](design/solo12-disturbance-standing.md).
+Task v8 binds a no-reset causal Mission to scheduled vector disturbances and a
+moving recovery target. `measurementWindowSeconds` is optional and independent
+from `holdSeconds`: the former defines the causal evidence window and the
+latter defines the subsequent uninterrupted success dwell. Runtime keeps
+height and tilt limits hard over the complete measurement window, while
+periodic linear/angular speed and planar/yaw command-tracking limits use causal
+window means. This lets an authored gait-cycle window reject genuine pose
+failures without misclassifying ordinary alternating gait samples as failed
+standing.
+
+Scenarios may define seeded initial joint-position and joint-velocity noise in addition to observation noise, friction, payload, external push, and actuator delay. Scenario v3 external pushes own either a fixed-time trigger or a fail-closed `measured-support` trigger. The latter binds an earliest time, bounded trigger window, per-foot force threshold, supporting-foot count, total positive support force, and continuous dwell to compiled contact-sensor evidence. Runtime records the exact trigger witness and never substitutes a wall-clock push after trigger timeout. An optional exact `initialBasePose` freezes world position and a normalized MuJoCo `wxyz` quaternion for resting-pose and recovery cases. Scenario sliding friction is applied to every MuJoCo contact geometry so a low-friction case cannot become inert through geom-pair combination. Objectives may score clipped forward progress while independently gating signed target-direction progress, maximum backward displacement, signed backward pitch, absolute pitch, and absolute pitch rate; a surviving robot that slides or tumbles backward therefore cannot pass as stationary. They may also gate final drift, maximum Episode-relative planar displacement, planar/yaw tracking, transition terminal error, settling, braking-only settling, overshoot, unsettled-transition counts, stability recovery/time/dwell/final pose, joint-limit margin, peak actuator command, and disallowed self-contact. Trajectory rows retain commanded/measured motion, signed pitch/pitch rate, stability-target occupancy, disturbance-trigger evidence, joint-limit margin, self-contact state, and an optional per-foot contact-force vector for deployable diagnosis. Runtime distinguishes standing, disturbance recovery, and fallen-pose self-righting even when they share one stability envelope. Benchmark cases default to `gating: true`; `gating: false` keeps a known challenge in aggregate scoring without claiming it as a release gate. A Benchmark may list `compatibleAssemblies`; the baseline must be included. When omitted, only the baseline Assembly is eligible for Development Review. See [Integrated Mission evaluation](design/integrated-mission-evaluation.md), [Traction recovery](design/traction-recovery.md), and [Solo12 disturbance standing](design/solo12-disturbance-standing.md).
 
 A Domain Profile bounds body-mass, joint-damping, actuator-strength, contact
 friction, added observation-noise, and actuator-delay uncertainty for Training.
@@ -118,7 +129,15 @@ separately revalidates all identities and copies the proposal into source. See
 
 A Research definition names one locked Benchmark, one Assembly, one program Controller, one Markdown instruction program, and one exact controller JSON file. V1 editable parameters are finite numeric `/config/<key>` values with explicit bounds, step size, and search order. Benchmark, task, scenario, objective, assembly, controller source, and runtime files are never delegated to the proposer.
 
-A Training Research definition similarly names one Training JSON file and promoted policy Controller. Candidate Training Runs and Policies are immutable even on REVERT. KEEP advances both mutable pointers and publishes an immutable Policy Revision. Policy identity includes Runtime and Harness source, dependency locks, Trainer, contracts, seed, budget, and model content.
+A Training Research definition similarly names one Training JSON file and promoted policy Controller. Candidate Training Runs and Policies are immutable even on REVERT. KEEP advances both mutable pointers and publishes an immutable Policy Revision. Policy identity includes Runtime and Harness source, dependency locks, Trainer, contracts, seed, budget, model content, and the actor execution contract frozen in `architecture.json`. Deterministic checkpoint selection may author `deterministic-actor-hold-v1`; every probe evaluates that exact decision cadence and records inference/held counts. The promoted Policy Controller must repeat the frozen contract exactly. A Policy may retain deterministic `checkpoints/<eight-digit-step>/` model/normalizer/evaluation triples. CLI checkpoint selection is a hash-bound diagnostic execution overlay, not a Controller or Policy mutation; its Run identity is distinct and its authority boundary forbids promotion and hardware execution.
+
+A Policy that consumes Program-derived causal features also contains
+`policy-observation-contract.json`. This ABI is distinct from the compiled
+Robot Observation contract and freezes every telemetry source, size, bound,
+default, unit, sample age, and normalization used by the actor. New artifacts
+declare `policyArtifactHashKind: file-bytes-v1`; the architecture and Policy
+Observation hashes cover their exact file bytes so TypeScript and Python verify
+one cross-runtime identity without depending on JSON numeric formatting.
 
 An Authority Profile lives at
 `authority-profiles/<id>.authority.json`. It binds one immutable Policy and may
@@ -221,15 +240,32 @@ per-episode capture data, timing, interventions, stops, executable identity, and
 authorization. See
 [Hardware capture protocol](design/hardware-capture-protocol.md).
 
-Simulation Run v3 freezes the exact compiled `model.xml` and initial `qpos`/`qvel`
+Simulation Run v4 freezes the exact compiled `model.xml` and initial `qpos`/`qvel`
 beside its compiled Assembly, Controller, Task, Scenario, and Objective inputs.
-Every trajectory row distinguishes the Controller's commanded Action from the
-delayed Action actually applied by MuJoCo. Its manifest records all content
-hashes, making the same Run suitable for visual replay and synthetic calibration.
-Derived PNG replays live under ignored `.mujica/replays/<content-id>/`; their
-identity covers the Run result, frozen model, trajectory bytes, Runtime/MuJoCo
-renderer, camera, resolution, and stride. Legacy Runs can be replayed only while
-their matching content-addressed Assembly cache is still available.
+The default `compact-replay-v1` profile computes Judge evidence from every
+control step transiently, records a digest of that full stream, and retains a
+bounded deterministic `compact-replay.ndjson` for local MuJoCo rendering.
+`diagnostic-full-v1`, selected with `simulate --full-trajectory`, additionally
+retains every commanded and delayed/applied Action and is required for synthetic
+calibration from a Simulation Run. Its manifest records persisted file hashes,
+sampling indices, and both compact and control-rate evidence identity.
+Derived WebGL scene caches live under ignored
+`.mujica/replays/<content-id>/`; their identity covers the frozen model,
+declared replay bytes, Runtime/MuJoCo projection code, and bounded semantic
+sampling settings. They contain geometry and transforms, not PNG frames or a
+video. Legacy Runs can be replayed only while their matching content-addressed
+Assembly cache is still available.
+
+Explicitly finalized Live Studio sessions live under ignored
+`.mujica/live-sessions/<session-id>/`. The default profile contains a resolved
+recipe, summary, semantic events, causal command receipts, manifest hashes, and
+a bounded-rate `compact-replay.ndjson`; it does not emit a full-rate historical
+trajectory. `--diagnostic-trace` adds a gzip-compressed five-second rolling
+window. These artifacts are simulation-only development records with no Judge,
+promotion, or hardware authority. They never replace or mutate a completed
+Simulation Run. Use `mujica studio storage <project>` to verify their file
+hashes and inventory legacy capacity. Add `--run ID` for a compaction dry run;
+only an explicit `--apply` replaces a verified legacy full trajectory.
 
 Pre-training Design Previews similarly live under ignored
 `.mujica/design-previews/<content-id>/`. They are regenerated from the compiled
@@ -266,10 +302,24 @@ failure modes, and the next causal question. Aggregate routing distinguishes a
 missing contact mechanism from a support mechanism that exists but is lost
 during the plant-to-rise transition.
 
-Completed Hardware Capture episodes use the same renderer only after Capture
-and Bundle integrity verification. Their v2
+```text
+design-series/<id>.design-series.json
+```
+
+A Design Experiment Series turns multiple Probes of one transition into typed
+causal memory. It names one retained Probe, required Scenario-level
+dwell/collision/joint-margin gates, reverted intervention classes, and one
+derived next surface with an explicit exit condition. `mujica design series`
+verifies the referenced local Probe manifests/results and any required frozen
+Controller source closures, then emits its own ignored content-addressed
+aggregate under `.mujica/design-series/`. A matching capability-inception Work
+Order may consume that aggregate for prioritization. The Series never confers
+capability, Training, physical-evidence, or promotion authority.
+
+Completed Hardware Capture episodes use the same projection path only after
+Capture and Bundle integrity verification. Their
 `mujica-hardware-capture-replay` identity covers Capture, Bundle, episode,
-frozen model, Runtime/MuJoCo renderer, and settings. The frames project
+frozen model, Runtime/MuJoCo projection, and settings. The WebGL states project
 device-reported kinematics through Bundle geometry; they are not camera,
 motion-capture, physical-contact, Calibration, or hardware-verification
 evidence.

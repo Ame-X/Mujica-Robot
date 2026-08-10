@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "id": "solo12-disturbance-reflex-policy",
+  "name": "Solo12 state-triggered disturbance reflex research",
+  "program": "research/solo12-disturbance-reflex-policy/program.md",
+  "benchmark": "solo12-disturbance-standing",
+  "regressions": [
+    "solo12-command-foundation",
+    "solo12-readable-locomotion"
+  ],
+  "execution": {
+    "kind": "policy",
+    "training": "solo12-disturbance-reflex",
+    "controller": "solo12-disturbance-reflex-policy",
+    "referenceController": "solo12-command-crawl",
+    "seed": 1733
+  },
+  "editable": {
+    "paths": [
+      "trainers/solo12-disturbance-reflex-ppo/**",
+      "training/solo12-disturbance-reflex.training.json",
+      "controllers/solo12-disturbance-reflex-policy/controller.json"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 2,
+    "maxWallClockSeconds": 3600,
+    "maximumTrainingSteps": 196608
+  },
+  "minimumImprovement": 0.25,
+  "promotion": "policy-revision"
+}

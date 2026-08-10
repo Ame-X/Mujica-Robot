@@ -111,8 +111,20 @@ def _external_push(scenario: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(
             f"Reflex Search Scenario '{scenario['id']}' requires a lateral push"
         )
+    trigger = push.get("trigger")
+    if trigger is not None and trigger["kind"] != "time":
+        raise RuntimeError(
+            f"Reflex Search Scenario '{scenario['id']}' requires a fixed-time "
+            "external push; measured-support triggers must be exercised "
+            "through the causal Mission Runtime"
+        )
+    time_seconds = (
+        float(push["timeSeconds"])
+        if trigger is None
+        else float(trigger["timeSeconds"])
+    )
     return {
-        "timeSeconds": float(push["timeSeconds"]),
+        "timeSeconds": time_seconds,
         "durationSeconds": float(push["durationSeconds"]),
         "directionXY": direction.tolist(),
     }
@@ -135,6 +147,7 @@ def _run_case(
         Path(request["projectDir"]),
         request["controller"],
         request["compiled"],
+        model_path=Path(request["modelPath"]),
     )
     controller.reset(int(case["seed"]))
     if not isinstance(controller, FrozenPolicyController):

@@ -1,0 +1,84 @@
+{
+  "version": 2,
+  "id": "solo12-in-motion-impact-quality-finetune",
+  "name": "Solo12 phase-gated in-motion impact quality search",
+  "assembly": "solo12-informed",
+  "trainer": "solo12-in-motion-impact-parameter-ppo",
+  "priorController": "solo12-running-analytic",
+  "curriculumSampling": "step-share",
+  "curriculum": [
+    {
+      "id": "focused-continuous-impact",
+      "role": "skill",
+      "task": "solo12-in-motion-impact-training",
+      "scenarios": [
+        "solo12-envelope-lateral-impact",
+        "solo12-envelope-loaded-impact",
+        "solo12-envelope-slippery-impact"
+      ],
+      "weight": 3
+    },
+    {
+      "id": "continuous-impact-mission",
+      "role": "mission",
+      "task": "solo12-robust-speed-mission",
+      "scenarios": [
+        "solo12-envelope-lateral-impact",
+        "solo12-envelope-loaded-impact",
+        "solo12-envelope-slippery-impact"
+      ],
+      "weight": 1
+    }
+  ],
+  "promotionBenchmark": "solo12-robust-speed-mission",
+  "totalSteps": 32768,
+  "rolloutSteps": 1024,
+  "epochs": 4,
+  "minibatchSize": 128,
+  "learningRate": 0.00004,
+  "gamma": 0.995,
+  "gaeLambda": 0.97,
+  "clipRatio": 0.1,
+  "entropyCoefficient": 0.0001,
+  "residualPenalty": 0.06,
+  "qualityReward": {
+    "jointAcceleration": 0.02,
+    "bodyAngularAcceleration": 0.12,
+    "jointJerk": 0.3,
+    "bodyAngularJerk": 0.15,
+    "actionSlew": 0.3,
+    "actuatorSaturation": 0.2,
+    "footSlip": 0.25,
+    "footImpact": 0.12
+  },
+  "missionReward": {
+    "commandProgress": 4,
+    "velocityTracking": 4,
+    "decelerationTracking": 5,
+    "yawTracking": 6,
+    "crossTrackPenalty": 12,
+    "bodyTiltPenalty": 10,
+    "stopStability": 4,
+    "airborneRunning": {
+      "weight": 30,
+      "minimumCommandSpeedMps": 0.25
+    },
+    "recoverySuccess": 120,
+    "recoveryRelapsePenalty": 180,
+    "phaseTimeoutPenalty": 240,
+    "timeoutFreeCompletion": 120
+  },
+  "deterministicCheckpoint": {
+    "scope": "curriculum-suite",
+    "everySteps": 8192,
+    "minimumSteps": 8192,
+    "includeInitialProgramPolicy": true,
+    "probesPerScenario": 1,
+    "actorExecution": {
+      "kind": "deterministic-actor-hold-v1",
+      "periodSteps": 20,
+      "phaseSteps": 0,
+      "hold": "zero-order-hold"
+    }
+  }
+}

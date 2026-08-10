@@ -1,0 +1,68 @@
+{
+  "version": 3,
+  "id": "solo12-locomotion-envelope",
+  "name": "Start, accelerate through the locomotion envelope, decelerate, and stop",
+  "durationSeconds": 14.5,
+  "controlHz": 1000,
+  "motionCommandSchedule": [
+    {
+      "atSeconds": 0,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 1,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.12, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 3,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.2, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 5,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.28, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 8,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.18, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 10,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.08, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 12,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0, 0],
+        "yawRateRadPerSec": 0
+      }
+    }
+  ],
+  "healthyHeight": [0.12, 0.35],
+  "terminateOnFall": true,
+  "compatibleAssemblies": ["solo12-informed"]
+}

@@ -12,6 +12,7 @@ Three commands form that pre-training boundary:
 mujica design analyze <project> --assembly ID [--samples N] [--json]
 mujica design study <project> --study ID [--json]
 mujica design probe <project> --study ID --candidate ID [--json]
+mujica design series <project> --series ID [--json]
 ```
 
 `design analyze` runs a deterministic low-discrepancy sweep of bounded actuated
@@ -84,12 +85,57 @@ content-addressed aggregate under ignored
 Partial success is never averaged into a capability claim. The artifact reports
 every Scenario, exact Run/result identity, failed metric gates, phase summaries,
 closest-upright/maximum-support/final witnesses, additive failure modes, and
-the next causal question. Aggregate routing uses those mechanism signals:
-missing four-foot support returns to `design-reassessment`; four-foot support
-in every Scenario followed by an unsafe or unstable rise selects `balanced`
-embodiment/Controller co-design. Both keep Training unauthorized. Studio reads
-the verified current Study and Probe pointers, renders the same scenario-level
-evidence, and copies exact headless reproduction commands for an Agent.
+the next causal question. Collision failures preserve each named geometry/body
+pair, sampled-step count, first/last time, and Controller phases so an Agent can
+change the obstructing structure instead of querying raw trajectories by hand.
+
+Support has three deliberately separate meanings:
+
+- static contact opportunity says a sampled configuration could touch;
+- momentary dynamic contact says execution passed through that contact;
+- retained support says measured Runtime forces continuously satisfied the
+  candidate's positive authored dwell.
+
+Controller telemetry cannot override the measured force record. Aggregate
+routing uses those mechanism signals: missing four-foot contact returns to
+embodiment `design-reassessment`; contact in every Scenario without the
+declared dwell stays in bounded embodiment–Controller-interface
+`design-reassessment`; retained support in every Scenario permits `balanced`
+co-design of safe rise and stabilization. All routes keep Training
+unauthorized until the declared dynamic gate passes. Studio reads the verified
+current Study and Probe pointers, renders the same scenario-level evidence,
+and copies exact headless reproduction commands for an Agent.
+
+Every newly generated Probe freezes the exact executed Controller package under
+`inputs/controller/` and binds its package hash in both result and manifest.
+This keeps the control intervention reproducible after the project Controller
+is edited or reverted. Older Probes created before this rule remain explicitly
+`result-only` evidence.
+
+## Causal experiment series
+
+A checked-in `design-series/<id>.design-series.json` joins multiple immutable
+Probes that addressed one physical transition. It names:
+
+- one retained Probe and the Scenario-level mechanism it must continue to
+  satisfy;
+- every tested intervention's hypothesis, surface, decision, and source
+  closure quality;
+- intervention classes exhausted by reverted evidence;
+- the next development emphasis/surface and the evidence required to switch
+  again.
+
+`design series` verifies every Probe/result/manifest identity, verifies frozen
+Controller source when required, and re-evaluates the retained mechanism's
+four-foot dwell, collision, and joint-margin gates. It emits a content-addressed
+local JSON/Markdown/HTML aggregate under `.mujica/design-series/`.
+
+The current verified Series may refine the matching capability-inception Work
+Order. This prevents the latest isolated Probe from erasing a longer causal
+finding—for example, repeatedly requesting generic co-design after several
+Controller representations already failed the same retained support-to-rise
+transition. The Series still cannot accept a capability, promote a Revision,
+or authorize Training.
 
 ## Interpretation
 
@@ -132,6 +178,7 @@ preserves four-foot home support and collision-free sampled opportunities. In
 the dynamic Probe, left/right still recover; front reaches upright and later
 four-foot support but crosses collision/joint gates; back creates four-foot
 support for the first time and then loses it during rise. The result remains
-`PARTIAL_DYNAMIC_MECHANISM_OBSERVED` (2/4), but mechanism coverage is now 4/4,
-so the next emphasis is `balanced` co-design rather than another blind
-morphology sweep or RL.
+`PARTIAL_DYNAMIC_MECHANISM_OBSERVED` (2/4). All four create contact, but only
+three retain the declared dwell, so the next emphasis remains bounded
+`design-reassessment` at the embodiment–Controller interface rather than
+another blind morphology sweep or RL.

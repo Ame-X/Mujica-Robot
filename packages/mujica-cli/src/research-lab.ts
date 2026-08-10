@@ -30,7 +30,7 @@ import {
   type ResearchBrief,
   type ResearchReview,
 } from "@mujica/core";
-import { candidateCommand, controllerIdentity, evaluatePair, executeTraining, requireBenchmarkLock, researchDecision, researchGateReasons, simulateCommand, studioCommand } from "./commands";
+import { candidateCommand, controllerIdentity, evaluatePair, executeTraining, requireBenchmarkLock, researchDecision, researchGateReasons, studioCommand } from "./commands";
 import { success, type Artifact } from "./contract";
 import { verifyHumanObservation } from "./evidence";
 
@@ -44,6 +44,185 @@ const SOURCE_ARTIFACT_ROOTS = new Set([...GENERATED_ROOTS, "policies"]);
 type Evaluation = Awaited<ReturnType<typeof evaluatePair>>;
 type SourceHashes = Record<string, string>;
 type ResearchDecision = ReturnType<typeof researchDecision>;
+type ScreeningPolicy =
+  | "reject-on-gate-regression"
+  | "reject-on-gate-regression-or-protected-failure";
+
+export function enforceResearchScreeningPolicy(
+  policy: ScreeningPolicy,
+  decision: ResearchDecision,
+): ResearchDecision {
+  if (
+    policy === "reject-on-gate-regression-or-protected-failure"
+    && decision.candidateProtectedViolationCount > 0
+  ) {
+    return {
+      ...decision,
+      verdict: "REVERT",
+      gateReasons: [
+        ...decision.gateReasons,
+        `screening: ${decision.candidateProtectedViolationCount} protected capability gate(s) remain failing`,
+      ],
+      selectionReason: "gate-regression",
+    };
+  }
+  return decision;
+}
+
+function selectEvaluationCases(
+  evaluation: Evaluation,
+  caseIds: readonly string[],
+): Evaluation {
+  const selected = new Set(caseIds);
+  const cases = evaluation.cases.filter((item) => selected.has(item.case.id));
+  const missing = caseIds.filter((id) => !cases.some((item) => item.case.id === id));
+  if (missing.length) {
+    throw new Error(`Evaluation is missing screening cases: ${missing.join(", ")}`);
+  }
+  const totalWeight = cases.reduce((total, item) => total + item.case.weight, 0);
+  return {
+    ...evaluation,
+    aggregateScore: cases.reduce(
+      (total, item) => total + item.score.total * item.case.weight,
+      0,
+    ) / totalWeight,
+    cases,
+  };
+}
+
+function mergePartialEvaluations(
+  evaluations: readonly Evaluation[],
+): Evaluation {
+  const first = evaluations[0];
+  if (!first) {
+    throw new Error("Screening did not evaluate any case");
+  }
+  for (const evaluation of evaluations.slice(1)) {
+    if (
+      evaluation.assembly !== first.assembly
+      || evaluation.controller !== first.controller
+      || evaluation.assemblyHash !== first.assemblyHash
+    ) {
+      throw new Error("Screening partial evaluations changed subject identity");
+    }
+  }
+  const cases = evaluations.flatMap((evaluation) => evaluation.cases);
+  const totalWeight = cases.reduce(
+    (total, item) => total + item.case.weight,
+    0,
+  );
+  return {
+    ...first,
+    aggregateScore: cases.reduce(
+      (total, item) => total + item.score.total * item.case.weight,
+      0,
+    ) / totalWeight,
+    cases,
+    evaluationCache: evaluations.reduce(
+      (total, evaluation) => ({
+        hits: total.hits + (evaluation.evaluationCache?.hits ?? 0),
+        misses: total.misses + (evaluation.evaluationCache?.misses ?? 0),
+      }),
+      { hits: 0, misses: 0 },
+    ),
+  };
+}
+
+export async function runRejectOnlyScreeningSequence<T>(
+  caseIds: readonly string[],
+  evaluateCase: (caseId: string) => Promise<T>,
+  shouldStop: (evidence: readonly T[]) => boolean,
+) {
+  const evidence: T[] = [];
+  const evaluatedCases: string[] = [];
+  for (const caseId of caseIds) {
+    evidence.push(await evaluateCase(caseId));
+    evaluatedCases.push(caseId);
+    if (shouldStop(evidence)) break;
+  }
+  return {
+    evidence,
+    evaluatedCases,
+    shortCircuited: evaluatedCases.length < caseIds.length,
+  };
+}
+
+async function evaluateRejectOnlyScreening(input: {
+  stagedProject: ProjectContext;
+  stagedBenchmark: BenchmarkDefinition;
+  assembly: string;
+  controller: string;
+  caseIds: readonly string[];
+  policy: ScreeningPolicy;
+  previous: Evaluation;
+  baseline: Evaluation;
+  objective: Awaited<ReturnType<typeof loadObjective>>;
+  minimumImprovement: number;
+  deadlineMs: number;
+}) {
+  const sequence = await runRejectOnlyScreeningSequence(
+    input.caseIds,
+    (caseId) => evaluatePair(
+      input.stagedProject,
+      input.stagedBenchmark,
+      input.assembly,
+      input.controller,
+      undefined,
+      input.deadlineMs,
+      [caseId],
+    ),
+    (partials) => {
+      const partialCandidate = mergePartialEvaluations(partials);
+      const evaluatedCases = partials.flatMap(
+        (evaluation) => evaluation.cases.map((item) => item.case.id),
+      );
+      const partialPrevious = selectEvaluationCases(
+        input.previous,
+        evaluatedCases,
+      );
+      const partialBaseline = selectEvaluationCases(
+        input.baseline,
+        evaluatedCases,
+      );
+      return enforceResearchScreeningPolicy(
+        input.policy,
+        researchDecision(
+          input.objective,
+          partialBaseline,
+          partialPrevious,
+          partialCandidate,
+          input.minimumImprovement,
+        ),
+      ).gateReasons.length > 0;
+    },
+  );
+  const candidate = mergePartialEvaluations(sequence.evidence);
+  const previous = selectEvaluationCases(
+    input.previous,
+    sequence.evaluatedCases,
+  );
+  const baseline = selectEvaluationCases(
+    input.baseline,
+    sequence.evaluatedCases,
+  );
+  const decision = enforceResearchScreeningPolicy(
+    input.policy,
+    researchDecision(
+      input.objective,
+      baseline,
+      previous,
+      candidate,
+      input.minimumImprovement,
+    ),
+  );
+  return {
+    candidate,
+    previous,
+    decision,
+    evaluatedCases: sequence.evaluatedCases,
+    shortCircuited: sequence.shortCircuited,
+  };
+}
 export type ResearchHistoryEntry = {
   version: 1;
   source: "prior-session" | "current-session";
@@ -83,6 +262,21 @@ export type ResearchHistoryEntry = {
 
 const RESEARCH_HISTORY_LIMIT = 32;
 const HISTORY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const researchLabProposalContract = {
+  version: 1,
+  output: "Return exactly one JSON object matching this contract, or JSON null when the bounded hypotheses are exhausted.",
+  required: ["strategy", "hypothesis", "expectedEffect"],
+  additionalProperties: false,
+  properties: {
+    strategy: {
+      type: "string",
+      pattern: "^[a-z0-9][a-z0-9._-]*$",
+      description: "Stable kebab-case experiment id; natural-language titles are invalid.",
+    },
+    hypothesis: { type: "string", minLength: 1 },
+    expectedEffect: { type: "string", minLength: 1 },
+  },
+} as const;
 
 export function selectResearchReviewCase(
   benchmark: BenchmarkDefinition,
@@ -90,20 +284,24 @@ export function selectResearchReviewCase(
   candidate: Evaluation,
   decision: ResearchDecision,
 ) {
-  const evaluated = benchmark.cases.map((definition) => {
+  const evaluated = benchmark.cases.flatMap((definition) => {
     const accepted = previous.cases.find((item) => item.case.id === definition.id);
     const proposed = candidate.cases.find((item) => item.case.id === definition.id);
-    if (!accepted || !proposed) throw new Error(`Research Review case '${definition.id}' is missing from the locked evaluation`);
+    if (!accepted || !proposed) return [];
     const candidateScoreDelta = proposed.score.total - accepted.score.total;
-    return {
+    return [{
       definition,
       accepted,
       candidate: proposed,
       candidateScoreDelta,
       weightedScoreDelta: candidateScoreDelta * definition.weight,
-    };
+    }];
   });
-  if (!evaluated.length) throw new Error(`Benchmark '${benchmark.id}' has no Research Review cases`);
+  if (!evaluated.length) {
+    throw new Error(
+      `Benchmark '${benchmark.id}' has no shared accepted/candidate Research Review cases`,
+    );
+  }
   const gateCase = evaluated.find((item) => decision.gateReasons.some((reason) => reason.startsWith(`${item.definition.id}:`)));
   if (gateCase) {
     return {
@@ -127,6 +325,19 @@ export function selectResearchReviewCase(
     ...selected,
     selectionPolicy: "first-primary-case" as const,
     selectionReason: "All primary-case score deltas are equal; selected the first locked Benchmark case.",
+  };
+}
+
+export function researchReviewEvaluationCases(evaluation: any, caseId: string) {
+  return {
+    accepted: (
+      evaluation.screening?.previous
+      ?? evaluation.previousPrimary
+    )?.cases?.find((item: any) => item.case?.id === caseId),
+    candidate: (
+      evaluation.primary
+      ?? evaluation.screening?.candidate
+    )?.cases?.find((item: any) => item.case?.id === caseId),
   };
 }
 
@@ -287,10 +498,10 @@ async function importImmutableSimulationRun(projectRoot: string, result: Record<
   const sourceStat = await lstat(source);
   if (!sourceStat.isDirectory() || sourceStat.isSymbolicLink()) throw new Error(`Research Review Run '${result.runId}' is not a real artifact directory`);
   const target = confined(projectRoot, `runs/${result.runId}`);
-  const sourceHash = await hashDirectory(source);
+  const sourceHash = await simulationRunArtifactHash(source);
   if (resolve(target) !== source) {
     if (await exists(target)) {
-      if (await hashDirectory(target) !== sourceHash) throw new Error(`Research Review Run '${result.runId}' conflicts with an existing immutable Run`);
+      if (await simulationRunArtifactHash(target) !== sourceHash) throw new Error(`Research Review Run '${result.runId}' conflicts with an existing immutable Run`);
     } else {
       await atomicDirectory(target, async (directory) => {
         for (const entry of await readdir(source, { withFileTypes: true })) {
@@ -300,8 +511,34 @@ async function importImmutableSimulationRun(projectRoot: string, result: Record<
       });
     }
   }
-  if (await hashDirectory(target) !== sourceHash) throw new Error(`Research Review Run '${result.runId}' failed immutable import verification`);
+  if (await simulationRunArtifactHash(target) !== sourceHash) throw new Error(`Research Review Run '${result.runId}' failed immutable import verification`);
   return target;
+}
+
+export async function simulationRunArtifactHash(root: string): Promise<string> {
+  const chunks: string[] = [];
+  async function walk(directory: string, prefix: string): Promise<void> {
+    const entries = (await readdir(directory, { withFileTypes: true }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      if (
+        entry.name === ".DS_Store"
+        || entry.name === "__pycache__"
+        || (!prefix && entry.name === "performance.json")
+      ) continue;
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const absolute = join(directory, entry.name);
+      if (entry.isSymbolicLink()) {
+        throw new Error(`Simulation Run contains a symlink: ${absolute}`);
+      }
+      if (entry.isDirectory()) await walk(absolute, path);
+      else if (entry.isFile()) {
+        chunks.push(`${path}\0${sha256(await readFile(absolute))}`);
+      }
+    }
+  }
+  await walk(root, "");
+  return sha256(chunks.join("\n"));
 }
 
 async function researchReviewRunReference(
@@ -318,19 +555,23 @@ async function researchReviewRunReference(
   const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
   const metrics = JSON.parse(await readFile(join(root, "metrics.json"), "utf8"));
   const score = JSON.parse(await readFile(join(root, "score.json"), "utf8"));
+  const runKey = typeof result.runKey === "string"
+    ? result.runKey
+    : manifest.runKey;
   if (
     manifest.completed !== true
     || manifest.id !== result.runId
-    || manifest.runKey !== result.runKey
+    || typeof runKey !== "string"
+    || manifest.runKey !== runKey
     || manifest.resultHash !== result.resultHash
     || Math.abs(Number(score.total) - expectedScore) > 1e-9
   ) throw new Error(`Research Review ${role} Run '${result.runId}' failed identity verification`);
   return {
     role,
     id: String(result.runId),
-    runKey: String(result.runKey),
+    runKey: String(runKey),
     resultHash: String(result.resultHash),
-    artifactHash: await hashDirectory(root),
+    artifactHash: await simulationRunArtifactHash(root),
     manifestHash: hashJson(manifest),
     metricsHash: hashJson(metrics),
     scoreHash: hashJson(score),
@@ -358,27 +599,39 @@ async function captureResearchReview(options: {
   programHash: string;
   benchmarkLockHash: string;
   researchBrief: Awaited<ReturnType<typeof verifyResearchBrief>> | null;
+  deadlineMs: number;
 }): Promise<ResearchReview> {
   const selected = selectResearchReviewCase(options.benchmark, options.previous, options.candidate, options.decision);
-  const simulation = {
-    task: selected.definition.task,
-    scenario: selected.definition.scenario,
-    objective: options.benchmark.objective,
-    seed: selected.definition.seed,
-  };
-  const acceptedEnvelope = await simulateCommand(options.project.rootDir, {
-    assembly: options.previousSubject.assembly,
-    controller: options.previousSubject.controller,
-    ...simulation,
-  });
-  const candidateEnvelope = await simulateCommand(options.stagedProject.rootDir, {
-    assembly: options.candidateSubject.assembly,
-    controller: options.candidateSubject.controller,
-    ...simulation,
-  });
+  const acceptedEvaluation = await evaluatePair(
+    options.project,
+    options.benchmark,
+    options.previousSubject.assembly,
+    options.previousSubject.controller,
+    undefined,
+    options.deadlineMs,
+    [selected.definition.id],
+    undefined,
+    true,
+  );
+  const candidateEvaluation = await evaluatePair(
+    options.stagedProject,
+    options.benchmark,
+    options.candidateSubject.assembly,
+    options.candidateSubject.controller,
+    undefined,
+    options.deadlineMs,
+    [selected.definition.id],
+    undefined,
+    true,
+  );
+  const acceptedResult = acceptedEvaluation.cases[0];
+  const candidateResult = candidateEvaluation.cases[0];
+  if (!acceptedResult?.artifactPath || !candidateResult?.artifactPath) {
+    throw new Error("Research Review evidence materialization did not create immutable Runs");
+  }
   const accepted = await researchReviewRunReference(
     options.project.rootDir,
-    acceptedEnvelope.data,
+    acceptedResult,
     "accepted",
     options.previousSubject.assembly,
     options.previousSubject.controller,
@@ -387,7 +640,7 @@ async function captureResearchReview(options: {
   );
   const candidate = await researchReviewRunReference(
     options.project.rootDir,
-    candidateEnvelope.data,
+    candidateResult,
     "candidate",
     options.candidateSubject.assembly,
     options.candidateSubject.controller,
@@ -575,6 +828,27 @@ export function assertResearchLabEditableChanges(lab: ResearchLabDefinition, pat
   if (!paths.length) throw new Error("Researcher produced no source changes");
 }
 
+export function assertControllerResearchExecutionChanges(
+  lab: ResearchLabDefinition,
+  assemblySourceFiles: string[],
+  paths: string[],
+): void {
+  if (lab.execution.kind !== "controller") return;
+  const controllerRoot = `controllers/${lab.execution.controller}`;
+  const assemblySources = new Set(assemblySourceFiles);
+  const unreachable = paths.filter((path) => (
+    path !== controllerRoot
+    && !path.startsWith(`${controllerRoot}/`)
+    && !assemblySources.has(path)
+  ));
+  if (unreachable.length) {
+    throw new Error(
+      "Researcher changed files outside the executable Controller/Assembly source closure: "
+      + unreachable.join(", "),
+    );
+  }
+}
+
 export function policyReferenceGateReasons(referenceDecision: ReturnType<typeof researchDecision> | null, regressionGateReasons: string[]): string[] {
   if (!referenceDecision || referenceDecision.verdict === "KEEP") return [...regressionGateReasons];
   const primary = referenceDecision.gateReasons.length
@@ -745,6 +1019,16 @@ async function labSourceClosure(projectRoot: string, lab: ResearchLabDefinition,
   return [...closure].sort();
 }
 
+export async function revisionPackageSourceClosure(
+  projectRoot: string,
+  root: string,
+): Promise<string[]> {
+  const source = await snapshotFiles(projectRoot, true);
+  return Object.keys(source)
+    .filter((path) => path === root || path.startsWith(`${root}/`))
+    .sort();
+}
+
 async function publishControllerRevision(options: {
   project: ProjectContext; lab: ResearchLabDefinition; benchmark: BenchmarkDefinition; lockHash: string; experimentId: string; experimentHash: string;
   proposal: ResearchLabProposal; previous: Evaluation; candidate: Evaluation; decision: ReturnType<typeof researchDecision>;
@@ -754,7 +1038,18 @@ async function publishControllerRevision(options: {
   assertProgramControllerCompatible(controller.definition, assembly); const controllerHash = await hashDirectory(controller.rootDir);
   const revisionHash = hashJson({ parent, lab: options.lab.id, experimentHash: options.experimentHash, assemblyHash: assembly.assemblyHash, controllerHash, results: options.candidate.cases.map((item) => item.resultHash) });
   const id = `${options.project.manifest.id}-r-${revisionHash.slice(0, 12)}`; const target = join(options.project.rootDir, "revisions", id);
-  const sourceClosure = [...new Set([...assembly.sourceFiles, ...await labSourceClosure(options.project.rootDir, options.lab, options.benchmark)])].sort();
+  const sourceClosure = [...new Set([
+    ...assembly.sourceFiles,
+    ...await revisionPackageSourceClosure(
+      options.project.rootDir,
+      `controllers/${controller.definition.id}`,
+    ),
+    ...await labSourceClosure(
+      options.project.rootDir,
+      options.lab,
+      options.benchmark,
+    ),
+  ])].sort();
   await atomicDirectory(target, async (directory) => {
     for (const path of sourceClosure) { const destination = join(directory, "sources", path); await mkdir(dirname(destination), { recursive: true }); await writeFile(destination, await readFile(confined(options.project.rootDir, path))); }
     const compiled = join(directory, "compiled"); await mkdir(compiled, { recursive: true });
@@ -778,7 +1073,23 @@ async function publishPolicyRevision(options: {
   const training = await loadTraining(options.project.rootDir, execution.training); const assembly = await compileAssembly(options.project.rootDir, training.assembly); const policyPath = confined(options.project.rootDir, `policies/${options.policyId}`); const policyHash = await hashDirectory(policyPath);
   const parent = await latestPolicyRevision(options.project.rootDir, options.lab.id);
   const revisionHash = hashJson({ parent, lab: options.lab.id, experimentHash: options.experimentHash, training, policyHash, results: options.candidate.cases.map((item) => item.resultHash) });
-  const id = `${options.project.manifest.id}-p-${revisionHash.slice(0, 12)}`; const target = join(options.project.rootDir, "policy-revisions", id); const sourceClosure = [...new Set([...assembly.sourceFiles, ...await labSourceClosure(options.project.rootDir, options.lab, options.benchmark)])].sort();
+  const id = `${options.project.manifest.id}-p-${revisionHash.slice(0, 12)}`; const target = join(options.project.rootDir, "policy-revisions", id); const sourceClosure = [...new Set([
+    ...assembly.sourceFiles,
+    `training/${execution.training}.training.json`,
+    ...await revisionPackageSourceClosure(
+      options.project.rootDir,
+      `controllers/${execution.controller}`,
+    ),
+    ...await revisionPackageSourceClosure(
+      options.project.rootDir,
+      `trainers/${training.trainer}`,
+    ),
+    ...await labSourceClosure(
+      options.project.rootDir,
+      options.lab,
+      options.benchmark,
+    ),
+  ])].sort();
   await atomicDirectory(target, async (directory) => {
     for (const path of sourceClosure) { const destination = join(directory, "sources", path); await mkdir(dirname(destination), { recursive: true }); await writeFile(destination, await readFile(confined(options.project.rootDir, path))); }
     await cp(policyPath, join(directory, "policy"), { recursive: true }); const compiled = join(directory, "compiled"); await mkdir(compiled, { recursive: true });
@@ -1066,7 +1377,7 @@ async function verifyResearchReviewRun(projectRoot: string, reference: ResearchR
     || hashJson(manifest) !== reference.manifestHash
     || hashJson(metrics) !== reference.metricsHash
     || hashJson(score) !== reference.scoreHash
-    || await hashDirectory(root) !== reference.artifactHash
+    || await simulationRunArtifactHash(root) !== reference.artifactHash
     || Math.abs(Number(score.total) - reference.score) > 1e-9
   ) throw new Error(`Research Review Run '${reference.id}' failed immutable verification`);
   return { root, manifest, metrics, score };
@@ -1088,8 +1399,10 @@ export async function verifyResearchReview(projectRoot: string, labId: string, s
   const review = researchReviewSchema.parse(JSON.parse(await readFile(join(experimentRoot, "review.json"), "utf8")));
   const reviewHash = hashJson(review);
   const evaluation = JSON.parse(await readFile(join(experimentRoot, "evaluation.json"), "utf8"));
-  const acceptedCase = evaluation.previousPrimary?.cases?.find((item: any) => item.case?.id === review.selectedCase.id);
-  const candidateCase = evaluation.primary?.cases?.find((item: any) => item.case?.id === review.selectedCase.id);
+  const { accepted: acceptedCase, candidate: candidateCase } = researchReviewEvaluationCases(
+    evaluation,
+    review.selectedCase.id,
+  );
   if (
     session.id !== sessionId
     || session.researchId !== labId
@@ -1313,6 +1626,12 @@ export async function researchLabStatusCommand(projectDir: string, id: string) {
   return success("research.status", { lab: id, sessions, head: sessions.at(-1) ?? null }, project);
 }
 
+export function shouldStopResearchAfterCrash(
+  proposal: ResearchLabProposal | null,
+): boolean {
+  return proposal === null;
+}
+
 export async function researchLabRunCommand(projectDir: string, id: string, requestedIterations: number, agentCommand: string, briefId?: string) {
   const project = await loadProject(projectDir); const binding = await researchLabBinding(project.rootDir, id);
   const { lab, benchmark, program, programHash, labHash } = binding;
@@ -1351,7 +1670,7 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
     })).filter((item): item is ResearchHistoryEntry => item !== null);
     const requestHistory = [...priorHistory, ...currentSessionHistory].slice(-RESEARCH_HISTORY_LIMIT);
     const requestHistoryHash = hashJson(requestHistory);
-    let proposal: ResearchLabProposal | null = null; let researcher: { stderr: string; durationMs: number } | null = null; let patch = ""; let beforeSource: SourceHashes = {}; let afterSource: SourceHashes = {}; let execution: any = null; let candidate: Evaluation | null = null; let referencePrimary: Evaluation | null = null; let regressionResults: any[] = []; let decision: ReturnType<typeof researchDecision> | null = null; let verdict: "KEEP" | "REVERT" | "CRASH" = "CRASH"; let errorMessage: string | null = null; let policyId: string | null = null; let revision: { id: string; path: string } | null = null; let finalChanged: string[] = []; let researcherChangedPaths: string[] = []; let review: ResearchReview | null = null; let reviewError: string | null = null;
+    let proposal: ResearchLabProposal | null = null; let researcher: { stderr: string; durationMs: number } | null = null; let patch = ""; let beforeSource: SourceHashes = {}; let afterSource: SourceHashes = {}; let execution: any = null; let candidate: Evaluation | null = null; let screening: any = null; let screenedOut = false; let referencePrimary: Evaluation | null = null; let regressionResults: any[] = []; let decision: ReturnType<typeof researchDecision> | null = null; let verdict: "KEEP" | "REVERT" | "CRASH" = "CRASH"; let errorMessage: string | null = null; let policyId: string | null = null; let revision: { id: string; path: string } | null = null; let finalChanged: string[] = []; let researcherChangedPaths: string[] = []; let review: ResearchReview | null = null; let reviewError: string | null = null;
     try {
       await copyProject(project.rootDir, workspace); beforeSource = await materializeEditableSnapshot(project.rootDir, beforeSnapshot, lab); const beforeGuard = await snapshotFiles(workspace, false);
       const response = await invokeResearcher(agentCommand, workspace, {
@@ -1362,6 +1681,7 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
         benchmarkLockHash: lock.lockHash,
         workspace,
         currentBest: current,
+        proposalContract: researchLabProposalContract,
         history: requestHistory,
         historyProvenance: {
           schemaVersion: 1,
@@ -1400,9 +1720,45 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
       if (lab.execution.kind === "controller") {
         const loaded = await loadController(workspace, lab.execution.controller); if (loaded.definition.kind !== "program") throw new Error("Controller Lab target is no longer a program Controller");
         const assembly = await compileAssembly(workspace, lab.execution.assembly); assertProgramControllerCompatible(loaded.definition, assembly);
+        assertControllerResearchExecutionChanges(lab, assembly.sourceFiles, researcherChangedPaths);
         candidateSubject = { assembly: lab.execution.assembly, controller: lab.execution.controller };
-        candidate = await evaluatePair(stagedProject, stagedBenchmark, candidateSubject.assembly, candidateSubject.controller, undefined, deadlineMs);
-        execution = { kind: "controller", assemblyHash: candidate.assemblyHash };
+        if (lab.screening) {
+          const result = await evaluateRejectOnlyScreening({
+            stagedProject,
+            stagedBenchmark,
+            assembly: candidateSubject.assembly,
+            controller: candidateSubject.controller,
+            caseIds: lab.screening.cases,
+            policy: lab.screening.policy,
+            previous,
+            baseline: initial.lockedBaseline,
+            objective,
+            minimumImprovement: lab.minimumImprovement,
+            deadlineMs,
+          });
+          candidate = result.candidate;
+          screenedOut = result.decision.gateReasons.length > 0;
+          screening = {
+            version: 1,
+            policy: lab.screening.policy,
+            configuredCases: lab.screening.cases,
+            cases: result.evaluatedCases,
+            shortCircuited: result.shortCircuited,
+            stoppedAfter: screenedOut
+              ? result.evaluatedCases.at(-1) ?? null
+              : null,
+            status: screenedOut ? "REJECTED" : "PASSED",
+            promotionAuthority: false,
+            previous: result.previous,
+            candidate,
+            decision: result.decision,
+          };
+        }
+        if (!screenedOut) {
+          candidate = await evaluatePair(stagedProject, stagedBenchmark, candidateSubject.assembly, candidateSubject.controller, undefined, deadlineMs);
+        }
+        if (!candidate) throw new Error("Controller screening did not produce an evaluation");
+        execution = { kind: "controller", assemblyHash: candidate.assemblyHash, screening };
       } else if (lab.execution.kind === "policy") {
         const training = await loadTraining(workspace, lab.execution.training);
         if (training.totalSteps > lab.budget.maximumTrainingSteps!) throw new Error(`Training totalSteps ${training.totalSteps} exceeds Lab maximum ${lab.budget.maximumTrainingSteps}`);
@@ -1412,8 +1768,42 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
         const imported = await importTrainingArtifacts(workspace, project.rootDir, trainingResult); const candidateController: ControllerDefinition = { ...loaded.definition, policy: trainingResult.policyId };
         await writeJson(join(loaded.rootDir, "controller.json"), candidateController);
         candidateSubject = { assembly: training.assembly, controller: lab.execution.controller };
-        candidate = await evaluatePair(stagedProject, stagedBenchmark, candidateSubject.assembly, candidateSubject.controller, undefined, deadlineMs);
-        execution = { kind: "policy", trainingRunId: trainingResult.trainingRunId, trainingRunPath: imported.trainingRunPath, policyId, policyPath: imported.policyPath, trainingMetrics: trainingResult.trainingMetrics };
+        if (lab.screening) {
+          const result = await evaluateRejectOnlyScreening({
+            stagedProject,
+            stagedBenchmark,
+            assembly: candidateSubject.assembly,
+            controller: candidateSubject.controller,
+            caseIds: lab.screening.cases,
+            policy: lab.screening.policy,
+            previous,
+            baseline: initial.lockedBaseline,
+            objective,
+            minimumImprovement: lab.minimumImprovement,
+            deadlineMs,
+          });
+          candidate = result.candidate;
+          screenedOut = result.decision.gateReasons.length > 0;
+          screening = {
+            version: 1,
+            policy: lab.screening.policy,
+            configuredCases: lab.screening.cases,
+            cases: result.evaluatedCases,
+            shortCircuited: result.shortCircuited,
+            stoppedAfter: screenedOut
+              ? result.evaluatedCases.at(-1) ?? null
+              : null,
+            status: screenedOut ? "REJECTED" : "PASSED",
+            promotionAuthority: false,
+            previous: result.previous,
+            candidate,
+            decision: result.decision,
+          };
+        }
+        if (!screenedOut) {
+          candidate = await evaluatePair(stagedProject, stagedBenchmark, candidateSubject.assembly, candidateSubject.controller, undefined, deadlineMs);
+        }
+        execution = { kind: "policy", trainingRunId: trainingResult.trainingRunId, trainingRunPath: imported.trainingRunPath, policyId, policyPath: imported.policyPath, trainingMetrics: trainingResult.trainingMetrics, screening };
         artifacts.push(artifact("training-run", trainingResult.trainingRunId, imported.trainingRunPath), artifact("policy", trainingResult.policyId, imported.policyPath));
       } else {
         const stagedCandidate = await loadCandidate(workspace, lab.execution.candidate); if (stagedCandidate.benchmark !== lab.benchmark) throw new Error("Development Candidate changed its locked Benchmark");
@@ -1427,20 +1817,27 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
         ? { assembly: (await loadTraining(project.rootDir, lab.execution.training)).assembly, controller: lab.execution.referenceController }
         : undefined;
       let referenceDecision: ReturnType<typeof researchDecision> | null = null;
-      if (referenceSubject) {
+      if (referenceSubject && !screenedOut) {
         referencePrimary = await evaluatePair(project, benchmark, referenceSubject.assembly, referenceSubject.controller, undefined, deadlineMs);
         referenceDecision = researchDecision(objective, initial.lockedBaseline, referencePrimary, candidateEvaluation, lab.minimumImprovement);
       }
-      const regressions = await evaluateRegressions({ originalProject: project, stagedProject, lab, previousSubject: currentSubject, candidateSubject, ...(referenceSubject ? { referenceSubject } : {}), deadlineMs }); regressionResults = regressions.results;
-      const candidateDecision = researchDecision(objective, initial.lockedBaseline, previous, candidateEvaluation, lab.minimumImprovement);
-      const externalGateReasons = policyReferenceGateReasons(referenceDecision, regressions.gateReasons);
-      verdict = candidateDecision.verdict === "KEEP" && externalGateReasons.length === 0 ? "KEEP" : "REVERT";
+      const regressions = screenedOut
+        ? { results: [], gateReasons: [] }
+        : await evaluateRegressions({ originalProject: project, stagedProject, lab, previousSubject: currentSubject, candidateSubject, ...(referenceSubject ? { referenceSubject } : {}), deadlineMs });
+      regressionResults = regressions.results;
+      const candidateDecision = screenedOut
+        ? screening.decision as ReturnType<typeof researchDecision>
+        : researchDecision(objective, initial.lockedBaseline, previous, candidateEvaluation, lab.minimumImprovement);
+      const externalGateReasons = screenedOut
+        ? []
+        : policyReferenceGateReasons(referenceDecision, regressions.gateReasons);
+      verdict = !screenedOut && candidateDecision.verdict === "KEEP" && externalGateReasons.length === 0 ? "KEEP" : "REVERT";
       const finalDecision: ReturnType<typeof researchDecision> = externalGateReasons.length
         ? { ...candidateDecision, verdict: "REVERT", gateReasons: [...candidateDecision.gateReasons, ...externalGateReasons], selectionReason: "gate-regression" }
         : candidateDecision;
       decision = finalDecision;
       afterSource = await materializeEditableSnapshot(workspace, afterSnapshot, lab); finalChanged = changedPaths(beforeSource, afterSource); assertResearchLabEditableChanges(lab, finalChanged); patch = await sourcePatch(beforeSnapshot, afterSnapshot);
-      const experimentHash = hashJson({ labHash, programHash, lockHash: lock.lockHash, briefHash: researchBrief?.briefHash ?? null, requestHistoryHash, proposal, beforeSource, afterSource, policyId, results: candidateEvaluation.cases.map((item) => item.resultHash), referenceResults: referencePrimary?.cases.map((item) => item.resultHash) ?? null, regressionResults: regressionResults.map((item) => ({ reference: item.reference?.cases.map((entry: any) => entry.resultHash) ?? null, candidate: item.candidate.cases.map((entry: any) => entry.resultHash) })), verdict });
+      const experimentHash = hashJson({ labHash, programHash, lockHash: lock.lockHash, briefHash: researchBrief?.briefHash ?? null, requestHistoryHash, proposal, beforeSource, afterSource, policyId, screening, results: candidateEvaluation.cases.map((item) => item.resultHash), referenceResults: referencePrimary?.cases.map((item) => item.resultHash) ?? null, regressionResults: regressionResults.map((item) => ({ reference: item.reference?.cases.map((entry: any) => entry.resultHash) ?? null, candidate: item.candidate.cases.map((entry: any) => entry.resultHash) })), verdict });
       const experimentId = `${String(sequence).padStart(3, "0")}-${experimentHash.slice(0, 12)}`;
       try {
         review = await captureResearchReview({
@@ -1461,6 +1858,7 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
           programHash,
           benchmarkLockHash: lock.lockHash,
           researchBrief,
+          deadlineMs,
         });
       } catch (error) {
         reviewError = error instanceof Error ? error.message : String(error);
@@ -1495,31 +1893,48 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
         current = candidateEvaluation; currentSubject = candidateSubject;
       }
       const artifactPath = join(experimentsRoot, experimentId);
+      const evidenceScore = screenedOut ? previous.aggregateScore : candidateEvaluation.aggregateScore;
+      const evidenceDelta = screenedOut ? 0 : candidateEvaluation.aggregateScore - previous.aggregateScore;
+      const reviewStatus = review
+        ? {
+            status: "AVAILABLE",
+            scope: screenedOut
+              ? "non-promoting-screening"
+              : "full-judge",
+            reviewHash: hashJson(review),
+            acceptedRunId: review.accepted.id,
+            candidateRunId: review.candidate.id,
+            caseId: review.selectedCase.id,
+          }
+        : {
+            status: "UNAVAILABLE",
+            scope: screenedOut
+              ? "non-promoting-screening"
+              : "full-judge",
+            error: reviewError ?? "Research Review was not captured",
+          };
       await atomicDirectory(artifactPath, async (directory) => {
         await writeJson(join(directory, "proposal.json"), proposal); await writeJson(join(directory, "history.json"), requestHistory); await writeJson(join(directory, "before-source-hashes.json"), beforeSource); await writeJson(join(directory, "after-source-hashes.json"), afterSource); await writeFile(join(directory, "patch.diff"), patch);
         if (researcher?.stderr.trim()) await writeFile(join(directory, "agent.stderr.txt"), researcher.stderr); await writeJson(join(directory, "execution.json"), execution);
-        await writeJson(join(directory, "evaluation.json"), { previousPrimary: previous, primary: candidateEvaluation, referencePrimary, regressions: regressionResults });
-        await writeJson(join(directory, "verdict.json"), { verdict, decision, revisionId: revision?.id ?? null });
+        await writeJson(join(directory, "evaluation.json"), { previousPrimary: previous, primary: screenedOut ? null : candidateEvaluation, screening, referencePrimary, regressions: regressionResults });
+        await writeJson(join(directory, "verdict.json"), { verdict, decision, screenedOut, revisionId: revision?.id ?? null });
         if (review) await writeJson(join(directory, "review.json"), review);
         await writeJson(join(directory, "manifest.json"), {
           version: 4, id: experimentId, experimentHash, sequence, sessionId, researchId: lab.id, labHash, programHash, benchmarkLockHash: lock.lockHash,
           researchBriefId: researchBrief?.id ?? null, researchBriefHash: researchBrief?.briefHash ?? null, sourceHash: hashJson(afterSource),
           historyHash: requestHistoryHash, historyCount: requestHistory.length,
-          researcherChangedPaths, changedPaths: finalChanged, proposal, policyId, score: candidateEvaluation.aggregateScore,
-          delta: candidateEvaluation.aggregateScore - previous.aggregateScore, verdict, decision, revisionId: revision?.id ?? null,
-          review: review
-            ? { status: "AVAILABLE", reviewHash: hashJson(review), acceptedRunId: review.accepted.id, candidateRunId: review.candidate.id, caseId: review.selectedCase.id }
-            : { status: "UNAVAILABLE", error: reviewError ?? "Research Review was not captured" },
+          researcherChangedPaths, changedPaths: finalChanged, proposal, policyId, score: evidenceScore,
+          delta: evidenceDelta, verdict, decision, screening: screening ? { status: screening.status, cases: screening.cases, promotionAuthority: false } : null, revisionId: revision?.id ?? null,
+          review: reviewStatus,
           durationMs: Date.now() - experimentStarted, completed: true,
         });
       });
       const summary = {
-        sequence, experimentId, proposal, policyId, score: candidateEvaluation.aggregateScore,
-        delta: candidateEvaluation.aggregateScore - previous.aggregateScore, verdict, decision: finalDecision,
+        sequence, experimentId, proposal, policyId, score: evidenceScore,
+        delta: evidenceDelta, verdict, decision: finalDecision,
+        screening: screening ? { status: screening.status, cases: screening.cases, promotionAuthority: false } : null,
         revisionId: revision?.id ?? null,
-        review: review
-          ? { status: "AVAILABLE", reviewHash: hashJson(review), acceptedRunId: review.accepted.id, candidateRunId: review.candidate.id, caseId: review.selectedCase.id }
-          : { status: "UNAVAILABLE", error: reviewError ?? "Research Review was not captured" },
+        review: reviewStatus,
         artifactPath,
       };
       summaries.push(summary); artifacts.push(artifact("research-experiment", experimentId, artifactPath)); if (revision) artifacts.push(artifact(lab.promotion === "policy-revision" ? "policy-revision" : "revision", revision.id, revision.path));
@@ -1529,7 +1944,7 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
           if (!artifacts.some((item) => item.kind === "simulation-run" && item.id === run.id)) artifacts.push(artifact("simulation-run", run.id, confined(project.rootDir, `runs/${run.id}`)));
         }
       }
-      await appendFile(ledgerPath, `${sequence}\t${experimentId}\t${policyId ?? "-"}\t${candidateEvaluation.aggregateScore}\t${summary.delta}\t${finalDecision.candidateViolationCount}\t${verdict.toLowerCase()}\t${proposal.strategy}\t${proposal.hypothesis.replace(/[\t\r\n]+/g, " ")}\n`);
+      await appendFile(ledgerPath, `${sequence}\t${experimentId}\t${policyId ?? "-"}\t${evidenceScore}\t${summary.delta}\t${finalDecision.candidateViolationCount}\t${screenedOut ? "screened-revert" : verdict.toLowerCase()}\t${proposal.strategy}\t${proposal.hypothesis.replace(/[\t\r\n]+/g, " ")}\n`);
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error); const experimentHash = hashJson({ labHash, programHash, lockHash: lock.lockHash, briefHash: researchBrief?.briefHash ?? null, requestHistoryHash, proposal, beforeSource, afterSource, researcherChangedPaths, errorMessage, verdict: "CRASH" }); const experimentId = `${String(sequence).padStart(3, "0")}-${experimentHash.slice(0, 12)}`; const artifactPath = join(experimentsRoot, experimentId);
       if (!patch && await exists(beforeSnapshot) && await exists(afterSnapshot)) try { patch = await sourcePatch(beforeSnapshot, afterSnapshot); } catch {}
@@ -1541,6 +1956,12 @@ export async function researchLabRunCommand(projectDir: string, id: string, requ
       });
       const summary = { sequence, experimentId, proposal, policyId, score: current.aggregateScore, delta: 0, verdict: "CRASH", error: errorMessage, revisionId: null, artifactPath }; summaries.push(summary); artifacts.push(artifact("research-experiment", experimentId, artifactPath));
       await appendFile(ledgerPath, `${sequence}\t${experimentId}\t${policyId ?? "-"}\t${current.aggregateScore}\t0\t-\tcrash\t${proposal?.strategy ?? "proposal-error"}\t${errorMessage.replace(/[\t\r\n]+/g, " ")}\n`);
+      // A command/protocol failure occurs before the Agent can author a
+      // candidate. Repeating the same external command cannot repair its own
+      // invocation and must not consume every remaining experiment slot.
+      // Candidate execution failures retain a proposal and may continue so
+      // the next Agent turn can use the immutable failure as research history.
+      if (shouldStopResearchAfterCrash(proposal)) break;
     } finally {
       await rm(workspaceContainer, { recursive: true, force: true });
     }

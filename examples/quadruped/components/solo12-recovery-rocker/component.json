@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "id": "solo12-recovery-rocker",
+  "name": "Gravity-biased Solo12 recovery rockers",
+  "type": "recovery-structure",
+  "mountFragment": "mount.xml",
+  "compatibleMounts": ["payload-bay"],
+  "providesMounts": [],
+  "observations": [],
+  "actions": [],
+  "dependencies": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "physical": {
+    "centerOfMassM": [0, 0, 0.08],
+    "inertiaDiagonalKgM2": [0.0024, 0.0041, 0.0053]
+  },
+  "geometry": [
+    {"name": "rocker-front-lateral-0", "kind": "capsule", "collision": true},
+    {"name": "rocker-front-lateral-1", "kind": "capsule", "collision": true},
+    {"name": "rocker-front-lateral-2", "kind": "capsule", "collision": true},
+    {"name": "rocker-front-lateral-3", "kind": "capsule", "collision": true},
+    {"name": "rocker-rear-lateral-0", "kind": "capsule", "collision": true},
+    {"name": "rocker-rear-lateral-1", "kind": "capsule", "collision": true},
+    {"name": "rocker-rear-lateral-2", "kind": "capsule", "collision": true},
+    {"name": "rocker-rear-lateral-3", "kind": "capsule", "collision": true},
+    {"name": "rocker-left-sagittal-0", "kind": "capsule", "collision": true},
+    {"name": "rocker-left-sagittal-1", "kind": "capsule", "collision": true},
+    {"name": "rocker-left-sagittal-2", "kind": "capsule", "collision": true},
+    {"name": "rocker-left-sagittal-3", "kind": "capsule", "collision": true},
+    {"name": "rocker-right-sagittal-0", "kind": "capsule", "collision": true},
+    {"name": "rocker-right-sagittal-1", "kind": "capsule", "collision": true},
+    {"name": "rocker-right-sagittal-2", "kind": "capsule", "collision": true},
+    {"name": "rocker-right-sagittal-3", "kind": "capsule", "collision": true}
+  ],
+  "joints": [],
+  "actuators": [],
+  "sensors": [],
+  "massKg": 0.1,
+  "cost": 2,
+  "license": "Apache-2.0",
+  "attribution": "Original Mujica primitive-geometry gravity-biased recovery hypothesis"
+}

@@ -82,6 +82,14 @@ Training budget requires new evidence, not optimism.
 
 ## Planning contract
 
+Each Development Charter stage owns an executable inception contract. It
+declares the initial emphasis, its rationale, the required artifact kinds, and
+the evidence condition that changes emphasis. Work Order generation copies
+that contract; it must not infer `behavior-heavy` merely because an earlier
+capability passed. A later self-righting stage may therefore require a Design
+Study even after standing and locomotion are qualified, while a command stage
+may intentionally reuse an already demonstrated leg mechanism.
+
 Every new or materially updated capability Plan records:
 
 - `Mode`: one of the four emphasis modes;

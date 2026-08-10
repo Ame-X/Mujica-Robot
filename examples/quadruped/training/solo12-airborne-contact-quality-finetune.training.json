@@ -1,0 +1,96 @@
+{
+  "version": 2,
+  "id": "solo12-airborne-contact-quality-finetune",
+  "name": "Solo12 diagnostic-checkpoint running quality fine-tune",
+  "assembly": "solo12-informed",
+  "trainer": "solo12-airborne-contact-parameter-ppo",
+  "priorController": "solo12-command-crawl",
+  "warmStart": {
+    "policy": "solo12-airborne-contact-parameter-7bb372ac621ff347",
+    "checkpointSteps": 65536,
+    "priorController": "frozen-policy",
+    "normalizer": "frozen",
+    "trustRegion": {
+      "kind": "reverse-kl-to-frozen-policy",
+      "coefficient": 0.5,
+      "maximumMeanKl": 0.002
+    }
+  },
+  "curriculumSampling": "step-share",
+  "curriculum": [
+    {
+      "id": "airborne-contact-skill",
+      "role": "skill",
+      "task": "solo12-airborne-contact-training",
+      "scenarios": [
+        "solo12-envelope-lateral-impact",
+        "solo12-envelope-loaded-impact",
+        "solo12-envelope-slippery-impact",
+        "solo12-walk-degraded"
+      ],
+      "weight": 2
+    },
+    {
+      "id": "robust-speed-mission",
+      "role": "mission",
+      "task": "solo12-robust-speed-mission",
+      "scenarios": [
+        "solo12-envelope-lateral-impact",
+        "solo12-envelope-loaded-impact",
+        "solo12-envelope-slippery-impact"
+      ],
+      "weight": 1
+    }
+  ],
+  "promotionBenchmark": "solo12-robust-speed-mission",
+  "totalSteps": 65536,
+  "rolloutSteps": 1024,
+  "epochs": 4,
+  "minibatchSize": 128,
+  "learningRate": 0.00005,
+  "gamma": 0.995,
+  "gaeLambda": 0.97,
+  "clipRatio": 0.1,
+  "entropyCoefficient": 0.0001,
+  "residualPenalty": 0.04,
+  "qualityReward": {
+    "jointAcceleration": 0.02,
+    "bodyAngularAcceleration": 0.1,
+    "jointJerk": 0.25,
+    "bodyAngularJerk": 0.1,
+    "actionSlew": 0.25,
+    "actuatorSaturation": 0.2,
+    "footSlip": 0.2,
+    "footImpact": 0.1
+  },
+  "missionReward": {
+    "commandProgress": 3,
+    "velocityTracking": 1,
+    "decelerationTracking": 10,
+    "yawTracking": 1,
+    "crossTrackPenalty": 3,
+    "bodyTiltPenalty": 2,
+    "stopStability": 3,
+    "airborneRunning": {
+      "weight": 30,
+      "minimumCommandSpeedMps": 0.25
+    },
+    "recoverySuccess": 50,
+    "recoveryRelapsePenalty": 100,
+    "phaseTimeoutPenalty": 100,
+    "timeoutFreeCompletion": 50
+  },
+  "deterministicCheckpoint": {
+    "scope": "curriculum-suite",
+    "everySteps": 16384,
+    "minimumSteps": 16384,
+    "includeWarmStartPolicyBaseline": true,
+    "probesPerScenario": 1,
+    "actorExecution": {
+      "kind": "deterministic-actor-hold-v1",
+      "periodSteps": 20,
+      "phaseSteps": 0,
+      "hold": "zero-order-hold"
+    }
+  }
+}

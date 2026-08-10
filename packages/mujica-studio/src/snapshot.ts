@@ -1,13 +1,204 @@
 import { createReadStream } from "node:fs";
-import { cp, lstat, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
-import { atomicDirectory, compileAssembly, confined, controllerSourceIdentity, developmentReviewSchema, developmentWorkOrderSchema, hashJson, humanObservationDraftSchema, listAssemblyIds, listComponentIds, loadComponent, loadDevelopmentCharter, loadProject, researchReviewSchema, sha256, writeJson, type DevelopmentReview, type DevelopmentWorkOrder, type ResearchReview } from "@mujica/core";
+import { assessProjectInception, atomicDirectory, compileAssembly, confined, controllerSourceIdentity, developmentReviewSchema, developmentWorkOrderSchema, hashJson, humanObservationDraftSchema, listAssemblyIds, listComponentIds, loadComponent, loadDevelopmentCharter, loadProject, researchReviewSchema, sha256, writeJson, type DevelopmentReview, type DevelopmentWorkOrder, type ResearchReview } from "@mujica/core";
 import { copyStudioRendererBundle, ensureStudioRendererBundle, reactStudioHtml, studioRendererSourceHash } from "./renderer";
 
 async function exists(path: string): Promise<boolean> {
   try { await stat(path); return true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+}
+
+const studioSnapshotIdPattern = /^studio-[a-f0-9]{16}$/;
+export const DEFAULT_STUDIO_SNAPSHOT_RETENTION = 16;
+export const DEFAULT_WORKSPACE_STUDIO_SNAPSHOT_RETENTION = 8;
+export const DEFAULT_REPLAY_CACHE_RETENTION = 32;
+export const DEFAULT_STUDIO_CACHE_MAXIMUM_LOGICAL_BYTES = 512 * 1024 * 1024;
+export const DEFAULT_WORKSPACE_STUDIO_CACHE_MAXIMUM_LOGICAL_BYTES = 512 * 1024 * 1024;
+export const DEFAULT_REPLAY_CACHE_MAXIMUM_LOGICAL_BYTES = 512 * 1024 * 1024;
+
+export async function linkDerivedTree(source: string, target: string): Promise<void> {
+  const sourceStat = await lstat(source);
+  if (sourceStat.isSymbolicLink()) throw new Error(`Studio cache source must not contain symbolic links: ${source}`);
+  if (sourceStat.isDirectory()) {
+    await mkdir(target, { recursive: true });
+    for (const entry of await readdir(source, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) throw new Error(`Studio cache source must not contain symbolic links: ${join(source, entry.name)}`);
+      await linkDerivedTree(join(source, entry.name), join(target, entry.name));
+    }
+    return;
+  }
+  if (!sourceStat.isFile()) throw new Error(`Studio cache source must contain only files and directories: ${source}`);
+  try {
+    await link(source, target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!["EXDEV", "EINVAL", "EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP"].includes(code ?? "")) throw error;
+    await copyFile(source, target);
+  }
+}
+
+async function directoryLogicalBytes(root: string): Promise<number> {
+  let total = 0;
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) total += await directoryLogicalBytes(path);
+    else if (entry.isFile()) total += (await stat(path)).size;
+  }
+  return total;
+}
+
+export type StudioCachePruneOptions = {
+  keep?: number;
+  dryRun?: boolean;
+  preserve?: string[];
+  measure?: boolean;
+  maximumLogicalBytes?: number;
+};
+
+async function pruneGeneratedStudioCache(
+  studioRoot: string,
+  idPattern: RegExp,
+  currentPointer: string,
+  defaultKeep: number,
+  defaultMaximumLogicalBytes: number,
+  options: StudioCachePruneOptions,
+) {
+  const keep = options.keep ?? defaultKeep;
+  if (!Number.isInteger(keep) || keep < 0) throw new Error("Studio cache retention must be a non-negative integer");
+  const maximumLogicalBytes = options.maximumLogicalBytes ?? defaultMaximumLogicalBytes;
+  if (!Number.isSafeInteger(maximumLogicalBytes) || maximumLogicalBytes < 0) {
+    throw new Error("Studio cache byte budget must be a non-negative safe integer");
+  }
+  const preserve = new Set(options.preserve ?? []);
+  for (const id of preserve) {
+    if (!idPattern.test(id)) throw new Error(`Invalid Studio snapshot id '${id}'`);
+  }
+  if (!(await exists(studioRoot))) {
+    return {
+      studioRoot,
+      dryRun: options.dryRun ?? false,
+      keep,
+      maximumLogicalBytes,
+      beforeCount: 0,
+      beforeLogicalBytes: 0,
+      keptCount: 0,
+      keptLogicalBytes: 0,
+      removedCount: 0,
+      removedLogicalBytes: 0,
+      removedSample: [] as string[],
+      removedSampleTruncated: 0,
+      currentId: null as string | null,
+      preservedIds: [] as string[],
+    };
+  }
+
+  let currentId: string | null = null;
+  const currentPath = join(studioRoot, currentPointer);
+  if (await exists(currentPath)) {
+    const current = JSON.parse(await readFile(currentPath, "utf8"));
+    if (!idPattern.test(String(current.id))) throw new Error("Studio current pointer contains an invalid snapshot id");
+    currentId = current.id;
+    preserve.add(current.id);
+  }
+
+  const snapshots: Array<{ id: string; path: string; mtimeMs: number }> = [];
+  for (const entry of await readdir(studioRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !idPattern.test(entry.name)) continue;
+    const path = join(studioRoot, entry.name);
+    snapshots.push({ id: entry.name, path, mtimeMs: (await stat(path)).mtimeMs });
+  }
+  snapshots.sort((left, right) => right.mtimeMs - left.mtimeMs || right.id.localeCompare(left.id));
+  const logicalBytes = new Map<string, number>();
+  for (const snapshot of snapshots) {
+    logicalBytes.set(snapshot.id, await directoryLogicalBytes(snapshot.path));
+  }
+  const kept = new Set<string>();
+  let keptLogicalBytes = 0;
+  for (const id of preserve) {
+    const bytes = logicalBytes.get(id);
+    if (bytes === undefined || kept.has(id)) continue;
+    kept.add(id);
+    keptLogicalBytes += bytes;
+  }
+  let ordinaryKept = 0;
+  for (const snapshot of snapshots) {
+    if (kept.has(snapshot.id)) continue;
+    if (ordinaryKept >= keep) break;
+    const bytes = logicalBytes.get(snapshot.id) ?? 0;
+    if (keptLogicalBytes + bytes > maximumLogicalBytes) continue;
+    kept.add(snapshot.id);
+    keptLogicalBytes += bytes;
+    ordinaryKept += 1;
+  }
+  const removable = snapshots.filter((snapshot) => !kept.has(snapshot.id));
+  const beforeLogicalBytes = [...logicalBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
+  const removedLogicalBytes = removable.reduce((sum, snapshot) => sum + (logicalBytes.get(snapshot.id) ?? 0), 0);
+  if (!options.dryRun) {
+    for (const snapshot of removable) await rm(snapshot.path, { recursive: true, force: true });
+  }
+  const removedSample = removable.slice(0, 12).map((snapshot) => snapshot.id);
+  return {
+    studioRoot,
+    dryRun: options.dryRun ?? false,
+    keep,
+    maximumLogicalBytes,
+    beforeCount: snapshots.length,
+    beforeLogicalBytes,
+    keptCount: snapshots.length - removable.length,
+    keptLogicalBytes,
+    removedCount: removable.length,
+    removedLogicalBytes,
+    removedSample,
+    removedSampleTruncated: Math.max(0, removable.length - removedSample.length),
+    currentId,
+    preservedIds: [...preserve].filter((id) => snapshots.some((snapshot) => snapshot.id === id)).sort(),
+  };
+}
+
+export async function pruneStudioCache(studioRoot: string, options: StudioCachePruneOptions = {}) {
+  return pruneGeneratedStudioCache(
+    studioRoot,
+    studioSnapshotIdPattern,
+    "current.json",
+    DEFAULT_STUDIO_SNAPSHOT_RETENTION,
+    DEFAULT_STUDIO_CACHE_MAXIMUM_LOGICAL_BYTES,
+    options,
+  );
+}
+
+export async function pruneWorkspaceStudioCache(studioRoot: string, options: StudioCachePruneOptions = {}) {
+  return pruneGeneratedStudioCache(
+    studioRoot,
+    /^workspace-studio-[a-f0-9]{16}$/,
+    "current-workspace.json",
+    DEFAULT_WORKSPACE_STUDIO_SNAPSHOT_RETENTION,
+    DEFAULT_WORKSPACE_STUDIO_CACHE_MAXIMUM_LOGICAL_BYTES,
+    options,
+  );
+}
+
+export async function pruneReplayCache(replayRoot: string, options: StudioCachePruneOptions = {}) {
+  return pruneGeneratedStudioCache(
+    replayRoot,
+    /^replay-[a-f0-9]{16}$/,
+    ".no-current-replay.json",
+    DEFAULT_REPLAY_CACHE_RETENTION,
+    DEFAULT_REPLAY_CACHE_MAXIMUM_LOGICAL_BYTES,
+    options,
+  );
+}
+
+function studioOpenHtml(id: string): string {
+  if (!studioSnapshotIdPattern.test(id)) throw new Error(`Invalid Studio snapshot id '${id}'`);
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+<title>Mujica Studio</title></head><body>
+<script>location.replace("./${id}/index.html"+location.hash)</script>
+</body></html>`;
 }
 
 async function artifactManifests(root: string): Promise<unknown[]> {
@@ -321,7 +512,49 @@ async function sampledNdjson(path: string, maximum: number): Promise<{ rows: unk
   return { rows, total, stride };
 }
 
-async function selectedRun(root: string, requested?: string, selectDefault = true) {
+async function replayMappedNdjson(
+  path: string,
+  replayManifest: Record<string, any> | undefined,
+): Promise<
+  { rows: unknown[]; total: number; stride: number }
+  | { rows: unknown[]; total: number; sourceIndices: number[] }
+> {
+  const sourceIndices = replayManifest?.sourceFrameIndices;
+  const sourceFrameCount = Number(replayManifest?.sourceFrameCount);
+  if (!Array.isArray(sourceIndices)) return sampledNdjson(path, 600);
+  if (
+    !Number.isInteger(sourceFrameCount)
+    || sourceFrameCount < 1
+    || sourceIndices.length !== Number(replayManifest?.frameCount)
+    || !sourceIndices.length
+    || sourceIndices.some((value: unknown) => !Number.isInteger(value) || Number(value) < 0 || Number(value) >= sourceFrameCount)
+    || sourceIndices.some((value: number, index: number) => index > 0 && value <= sourceIndices[index - 1]!)
+  ) throw new Error("Visual replay source-frame mapping is invalid");
+
+  const reader = createInterface({ input: createReadStream(path, { encoding: "utf8" }), crlfDelay: Infinity });
+  const rows: unknown[] = [];
+  let total = 0;
+  let selected = 0;
+  for await (const line of reader) {
+    if (!line.trim()) continue;
+    if (sourceIndices[selected] === total) {
+      rows.push(JSON.parse(line));
+      selected += 1;
+    }
+    total += 1;
+  }
+  if (total !== sourceFrameCount || selected !== sourceIndices.length) {
+    throw new Error("Visual replay source-frame mapping differs from the authoritative trajectory");
+  }
+  return { rows, total, sourceIndices: [...sourceIndices] };
+}
+
+async function selectedRun(
+  root: string,
+  requested?: string,
+  selectDefault = true,
+  replayManifest?: Record<string, any>,
+) {
   const manifests = await artifactManifests(join(root, "runs")) as Array<Record<string, unknown>>;
   if (!manifests.length || (!requested && !selectDefault)) return { summaries: manifests, selected: null };
   const id = requested ?? String(manifests.at(-1)?.id);
@@ -333,10 +566,52 @@ async function selectedRun(root: string, requested?: string, selectDefault = tru
   const task = await readOptional("inputs/task.json");
   const scenario = await readOptional("inputs/scenario.json");
   const objective = await readOptional("inputs/objective.json");
+  const manifest = await readOptional("manifest.json");
+  const fullTrajectoryPath = join(directory, "trajectory.ndjson");
+  const migratedCompact = manifest?.storage?.replayPath !== "compact-replay.ndjson"
+    && !(await exists(fullTrajectoryPath))
+    && await exists(join(directory, "compact-replay.ndjson"))
+    && await exists(join(directory, "compaction.json"));
+  const replayRelativePath = manifest?.storage?.replayPath === "compact-replay.ndjson" || migratedCompact
+    ? "compact-replay.ndjson"
+    : "trajectory.ndjson";
+  const trajectoryPath = join(directory, replayRelativePath);
+  if (!(await exists(trajectoryPath))) {
+    throw new Error(`Simulation Run '${id}' replay source '${replayRelativePath}' is missing`);
+  }
+  const trajectoryHash = sha256(await readFile(trajectoryPath));
+  if (
+    replayRelativePath === "compact-replay.ndjson"
+    && manifest?.storage?.compactReplayHash !== undefined
+    && manifest.storage.compactReplayHash !== trajectoryHash
+  ) {
+    throw new Error(`Simulation Run '${id}' compact replay hash differs from its manifest`);
+  }
+  if (migratedCompact) {
+    const compaction = JSON.parse(
+      await readFile(join(directory, "compaction.json"), "utf8"),
+    );
+    if (
+      compaction.version !== 1
+      || compaction.kind !== "mujica-run-compaction"
+      || compaction.runId !== id
+      || compaction.resultHash !== manifest?.resultHash
+      || compaction.legacyManifestHash !== sha256(
+        await readFile(join(directory, "manifest.json")),
+      )
+      || compaction.compactReplayHash !== trajectoryHash
+    ) {
+      throw new Error(`Simulation Run '${id}' legacy compaction failed integrity verification`);
+    }
+  }
   return {
     summaries: manifests,
     selected: {
-      id, manifest: await readOptional("manifest.json"), metrics: await readOptional("metrics.json"), score: await readOptional("score.json"),
+      id, manifest, metrics: await readOptional("metrics.json"), score: await readOptional("score.json"),
+      performance: await readOptional("performance.json"),
+      modelHash: manifest?.modelHash ?? compiledAssembly?.modelHash ?? null,
+      trajectoryHash,
+      replaySource: replayRelativePath,
       subject: {
         assembly: compiledAssembly?.id ?? null,
         base: compiledAssembly?.baseId ?? null,
@@ -345,7 +620,8 @@ async function selectedRun(root: string, requested?: string, selectDefault = tru
         policy: controller?.kind === "policy" ? controller.policy ?? null : null,
       },
       inputs: { task, scenario, objective },
-      events: await sampledNdjson(join(directory, "events.ndjson"), 5_000), trajectory: await sampledNdjson(join(directory, "trajectory.ndjson"), 2_000),
+      events: await sampledNdjson(join(directory, "events.ndjson"), 5_000),
+      trajectory: await replayMappedNdjson(trajectoryPath, replayManifest),
     },
   };
 }
@@ -429,13 +705,28 @@ type StudioSnapshotOptions = {
   authorityCounterfactual?: Record<string, any>;
 };
 
+export type StudioWriteOptions = {
+  studioRoot?: string;
+};
+
 async function validateReplayInput(replay: ReplayInput): Promise<void> {
   const root = resolve(replay.path); const rootStat = await lstat(root);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error("Visual replay path must be a real directory");
   const diskManifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
   if (hashJson(diskManifest) !== hashJson(replay.manifest)) throw new Error("Visual replay manifest differs from the immutable cache");
   const count = Number(replay.manifest.frameCount);
-  if (!Number.isInteger(count) || count < 1 || replay.manifest.framePattern !== "frames/%06d.png") throw new Error("Visual replay frame contract is invalid");
+  if (!Number.isInteger(count) || count < 1) throw new Error("Visual replay frame contract is invalid");
+  if (replay.manifest.renderMode === "webgl-scene-v1") {
+    if (replay.manifest.version !== 4 || replay.manifest.sceneScript !== "scene.js" || typeof replay.manifest.sceneHash !== "string") {
+      throw new Error("Visual replay WebGL scene contract is invalid");
+    }
+    const scenePath = join(root, "scene.js");
+    const sceneStat = await lstat(scenePath);
+    if (!sceneStat.isFile() || sceneStat.isSymbolicLink()) throw new Error("Visual replay WebGL scene is missing");
+    if (sha256(await readFile(scenePath)) !== replay.manifest.sceneHash) throw new Error("Visual replay WebGL scene failed integrity verification");
+    return;
+  }
+  if (replay.manifest.framePattern !== "frames/%06d.png") throw new Error("Visual replay frame contract is invalid");
   const frameRoot = join(root, "frames"); const frameStat = await lstat(frameRoot);
   if (!frameStat.isDirectory() || frameStat.isSymbolicLink()) throw new Error("Visual replay frame path must be a real directory");
   const expected = Array.from({ length: count }, (_, index) => `${String(index).padStart(6, "0")}.png`);
@@ -449,12 +740,19 @@ async function validateReplayInput(replay: ReplayInput): Promise<void> {
   if (hashJson(actualHashes) !== hashJson(replay.manifest.frameHashes)) throw new Error("Visual replay frame cache failed integrity verification");
 }
 
+function replayProjection(manifest: Record<string, any>, root: string): Record<string, any> {
+  return manifest.renderMode === "webgl-scene-v1"
+    ? { ...manifest, sceneScript: `${root}/scene.js` }
+    : { ...manifest, frameBase: `${root}/frames` };
+}
+
 async function verifyReplayForRun(replay: ReplayInput | undefined, run: Awaited<ReturnType<typeof selectedRun>>["selected"], label: string): Promise<void> {
   if (!replay) return;
   await validateReplayInput(replay);
   if (!run) throw new Error(`A ${label} visual replay requires a selected completed Run`);
-  if (replay.manifest.runId !== run.id) throw new Error(`${label} visual replay Run id does not match the selected Run`);
-  if (replay.manifest.resultHash !== run.manifest?.resultHash) throw new Error(`${label} visual replay result hash does not match the selected Run`);
+  if (replay.manifest.kind !== "mujica-simulation-replay") throw new Error(`${label} visual replay is not a simulation replay`);
+  if (replay.manifest.modelHash !== run.modelHash) throw new Error(`${label} visual replay model hash does not match the selected Run`);
+  if (replay.manifest.trajectoryHash !== run.trajectoryHash) throw new Error(`${label} visual replay trajectory hash does not match the selected Run`);
   if (replay.manifest.completed !== true) throw new Error(`${label} visual replay is incomplete`);
 }
 
@@ -506,7 +804,7 @@ async function validateHardwareCaptureInput(input: HardwareCaptureInput) {
   await validateReplayInput(input.replay);
   const replay = input.replay.manifest;
   if (
-    replay.version !== 2
+    ![3, 4].includes(replay.version)
     || replay.kind !== "mujica-hardware-capture-replay"
     || replay.completed !== true
     || replay.trajectoryHash !== episode.hash
@@ -590,7 +888,7 @@ async function validateTwinAuditInput(input: TwinAuditInput, capture: Awaited<Re
   const replay = input.predictionReplay.manifest;
   if (
     replay.kind !== "mujica-digital-twin-prediction-replay"
-    || replay.version !== 1
+    || ![3, 4].includes(replay.version)
     || replay.completed !== true
     || replay.trajectoryHash !== manifest.predictionHash
     || replay.modelHash !== capture.bundle.modelHash
@@ -629,8 +927,10 @@ export async function buildStudioSnapshot(projectDirectory: string, options: Stu
   if (captureMode && (options.run || options.replay || options.compareRun || options.compareReplay || options.researchReview || options.researchTimeline)) {
     throw new Error("A device telemetry Studio snapshot cannot mix Hardware Capture and simulation Run selectors");
   }
-  const runs = await selectedRun(project.rootDir, options.run, !captureMode);
-  const comparison = options.compareRun ? await selectedRun(project.rootDir, options.compareRun) : { summaries: runs.summaries, selected: null };
+  const runs = await selectedRun(project.rootDir, options.run, !captureMode, options.replay?.manifest);
+  const comparison = options.compareRun
+    ? await selectedRun(project.rootDir, options.compareRun, true, options.compareReplay?.manifest)
+    : { summaries: runs.summaries, selected: null };
   if (options.compareReplay && !options.compareRun) throw new Error("A comparison visual replay requires --compare-run");
   await verifyReplayForRun(options.replay, runs.selected, "primary");
   await verifyReplayForRun(options.compareReplay, comparison.selected, "comparison");
@@ -662,8 +962,8 @@ export async function buildStudioSnapshot(projectDirectory: string, options: Stu
         || (options.researchTimeline.sessionId && review.lineage.sessionId !== options.researchTimeline.sessionId)
         || (options.researchTimeline.experimentId && review.lineage.experimentId !== options.researchTimeline.experimentId)
       ) throw new Error(`Research Timeline Review '${key}' differs from its requested scope`);
-      const accepted = await selectedRun(project.rootDir, review.accepted.id);
-      const candidate = await selectedRun(project.rootDir, review.candidate.id);
+      const accepted = await selectedRun(project.rootDir, review.accepted.id, true, entry.acceptedReplay.manifest);
+      const candidate = await selectedRun(project.rootDir, review.candidate.id, true, entry.candidateReplay.manifest);
       await verifyReplayForRun(entry.acceptedReplay, accepted.selected, `Research Timeline accepted '${key}'`);
       await verifyReplayForRun(entry.candidateReplay, candidate.selected, `Research Timeline candidate '${key}'`);
       if (
@@ -676,8 +976,8 @@ export async function buildStudioSnapshot(projectDirectory: string, options: Stu
         reviewHash,
         acceptedRun: accepted.selected,
         candidateRun: candidate.selected,
-        acceptedReplay: { ...entry.acceptedReplay.manifest, frameBase: `research-replays/${review.accepted.id}/frames` },
-        candidateReplay: { ...entry.candidateReplay.manifest, frameBase: `research-replays/${review.candidate.id}/frames` },
+        acceptedReplay: replayProjection(entry.acceptedReplay.manifest, `research-replays/${review.accepted.id}`),
+        candidateReplay: replayProjection(entry.candidateReplay.manifest, `research-replays/${review.candidate.id}`),
       });
     }
     if (!researchTimelineEntries.some((entry) => entry.key === options.researchTimeline?.selectedKey)) {
@@ -702,16 +1002,18 @@ export async function buildStudioSnapshot(projectDirectory: string, options: Stu
   const developmentReview = await currentDevelopmentReview(project.rootDir);
   return {
     version: 10, kind: "mujica-studio-snapshot", renderer: { id: "mujica-studio-react-v2", sourceHash: await studioRendererSourceHash(studioHtml.toString()) }, project: project.manifest,
+    projectInception: await assessProjectInception(project.rootDir),
     charter: await loadDevelopmentCharter(project.rootDir),
     developmentReview,
     developmentWorkOrder: await currentDevelopmentWorkOrder(project.rootDir, developmentReview),
     currentDesignStudy: await currentLocalArtifact(project.rootDir, "design-studies"),
     currentDesignProbe: await currentLocalArtifact(project.rootDir, "design-probes"),
+    currentDesignSeries: await currentLocalArtifact(project.rootDir, "design-series"),
     selectedAssembly: selectedHardwareCapture?.assembly ?? project.manifest.defaults.assembly, assemblies, components,
     runs: runs.summaries, selectedRun: runs.selected,
-    selectedReplay: options.replay ? { ...options.replay.manifest, frameBase: "replay/frames" } : null,
+    selectedReplay: options.replay ? replayProjection(options.replay.manifest, "replay") : null,
     comparisonRun: comparison.selected,
-    comparisonReplay: options.compareReplay ? { ...options.compareReplay.manifest, frameBase: "comparison-replay/frames" } : null,
+    comparisonReplay: options.compareReplay ? replayProjection(options.compareReplay.manifest, "comparison-replay") : null,
     selectedResearchReview,
     authorityCounterfactual: options.authorityCounterfactual ?? null,
     researchTimeline: options.researchTimeline ? {
@@ -722,9 +1024,9 @@ export async function buildStudioSnapshot(projectDirectory: string, options: Stu
       entries: researchTimelineEntries,
     } : null,
     selectedHardwareCapture,
-    selectedHardwareReplay: selectedCaptureInput ? { ...selectedCaptureInput.replay.manifest, frameBase: "hardware-replay/frames" } : null,
+    selectedHardwareReplay: selectedCaptureInput ? replayProjection(selectedCaptureInput.replay.manifest, "hardware-replay") : null,
     selectedTwinAudit,
-    selectedTwinReplay: options.twinAudit ? { ...options.twinAudit.predictionReplay.manifest, frameBase: "twin-replay/frames" } : null,
+    selectedTwinReplay: options.twinAudit ? replayProjection(options.twinAudit.predictionReplay.manifest, "twin-replay") : null,
     policies: await policyArtifacts(project.rootDir),
     trainingRuns: await artifactManifests(join(project.rootDir, "training-runs")),
     hardwareBundles: await artifactManifests(join(project.rootDir, "hardware-bundles")),
@@ -787,11 +1089,13 @@ export function buildStudioRouteProjection(snapshot: StudioSnapshot) {
         version: 1,
         kind: "mujica-studio-project-route",
         project: snapshot.project,
+        inception: snapshot.projectInception,
         charter: snapshot.charter,
         renderer: snapshot.renderer,
         developmentReview: snapshot.developmentReview,
         developmentWorkOrder: snapshot.developmentWorkOrder,
         currentDesignProbe: snapshot.currentDesignProbe,
+        currentDesignSeries: snapshot.currentDesignSeries,
         counts: {
           assemblies: snapshot.assemblies.length,
           runs: snapshot.runs.length,
@@ -815,6 +1119,7 @@ export function buildStudioRouteProjection(snapshot: StudioSnapshot) {
         revisions: snapshot.revisions,
         currentDesignStudy: snapshot.currentDesignStudy,
         currentDesignProbe: snapshot.currentDesignProbe,
+        currentDesignSeries: snapshot.currentDesignSeries,
         capabilityStages: snapshot.charter.capabilityStages,
       },
     },
@@ -943,7 +1248,7 @@ const DW=S.developmentWorkOrder?.workOrder??null,DWM=S.developmentWorkOrder?.man
 if(DW){
   q('#development-work-order-stats').innerHTML=[['Routing',DW.status],['Blockers',DW.blockers.length],['Eligible lanes',DW.lanes.length],['Uncovered',DW.uncoveredSurfaces.length]].map(x=>'<div class="stat"><strong class="'+(String(x[1]).includes('NO_ELIGIBLE')||String(x[1]).includes('PARTIALLY')?'bad':'')+'">'+esc(x[1])+'</strong>'+esc(x[0])+'</div>').join('');
   q('#development-work-order-blockers').innerHTML=DW.blockers.map(item=>'<div class="row"><span class="tag severity-blocking">#'+esc(item.rank)+'</span> <code>'+esc(item.benchmark)+'/'+esc(item.case)+'</code><br><span class="bad">severity '+esc(Number(item.severity).toPrecision(4))+' · '+esc(item.violations.length)+' gate violation(s)</span><br><span class="muted">'+item.hypotheses.map(h=>esc(h.surface)+': '+esc(h.description)).join('<br>')+'</span></div>').join('')||'<div class="muted">No numerical blockers.</div>';
-  const inception=DW.inception?'<div class="row"><span class="tag">capability inception</span> <code>'+esc(DW.inception.stage.id)+'</code><br>'+esc(DW.inception.stage.question)+'<br><span class="muted">emphasis '+esc(DW.inception.developmentEmphasis)+' · required '+DW.inception.requiredArtifacts.map(esc).join(', ')+'<br>regressions '+(DW.inception.regressionBenchmarks.map(esc).join(', ')||'none')+' · Training '+(DW.inception.authorityBoundary.trainingAuthorized?'authorized':'not authorized')+'</span></div>':'';
+  const inception=DW.inception?'<div class="row"><span class="tag">capability inception</span> <code>'+esc(DW.inception.stage.id)+'</code><br>'+esc(DW.inception.stage.question)+'<br><span class="muted">emphasis '+esc(DW.inception.developmentEmphasis)+' · '+esc(DW.inception.rationale)+'<br>required '+DW.inception.requiredArtifacts.map(esc).join(', ')+' · design feasibility '+(DW.inception.authorityBoundary.designFeasibilityRequired?'required':'not required')+'<br>switch '+esc(DW.inception.switchCondition)+'<br>regressions '+(DW.inception.regressionBenchmarks.map(esc).join(', ')||'none')+' · Training '+(DW.inception.authorityBoundary.trainingAuthorized?'authorized':'not authorized')+'</span></div>':'';
   q('#development-work-order-lanes').innerHTML=DW.lanes.map((lane,index)=>'<div class="row"><span class="tag verdict-KEEP">'+esc(lane.kind)+'</span> <code>'+esc(lane.researchLab)+'</code><br><span class="muted">primary '+esc(lane.primaryBenchmark)+' · cases '+lane.blockerCases.map(esc).join(', ')+(lane.baseline?'<br>training baseline <code>'+esc(lane.baseline.mode)+'</code> · executes <code>'+esc(lane.baseline.controller)+'</code>'+(lane.baseline.issues.length?' · stale '+lane.baseline.issues.map(esc).join(', '):' · compatible frozen Policy'):'')+'<br>editable '+lane.editablePaths.map(esc).join(', ')+'<br>budget '+esc(lane.budget.maxExperiments)+' experiments / '+esc(lane.budget.maxWallClockSeconds)+' sec</span><br><button class="copy-work-lane" data-lane="'+index+'">Copy run command</button></div>').join('')||inception||'<div class="muted">No compatible Research Lab owns a failing primary Benchmark.</div>';
   q('#development-work-order-uncovered').innerHTML='<code>'+esc(DWM.id)+'</code><br><span class="muted">Uncovered surfaces: '+(DW.uncoveredSurfaces.map(item=>esc(item.surface)+' · '+esc(item.rationale)).join('<br>')||'none')+(DW.inception?'<br>Next capability is evidence inception, not failure optimization.':'')+'</span>';
 }else{
@@ -983,7 +1288,7 @@ function render(i){currentFrame=Math.max(0,Math.min(replayFrames-1,Number(i)||0)
 function pause(){if(timer){clearTimeout(timer);timer=null}q('#play').textContent='Play'}function advance(){if(currentFrame>=replayFrames-1){pause();return}const from=frameTime(currentFrame),to=frameTime(currentFrame+1),speed=Number(q('#speed').value)||1,exact=1000*Math.max(0,to-from)/speed;if(exact>=8){render(currentFrame+1);timer=setTimeout(advance,exact);return}const delay=16,target=from+delay*speed/1000;let next=currentFrame+1;while(next<replayFrames-1&&frameTime(next+1)<=target+1e-9)next+=1;render(next);timer=setTimeout(advance,delay)}q('#play').onclick=()=>{if(timer){pause();return}q('#play').textContent='Pause';advance()};q('#previous').onclick=()=>{pause();render(currentFrame-1)};q('#next').onclick=()=>{pause();render(currentFrame+1)};scrub.oninput=()=>{pause();render(Number(scrub.value))};
 document.querySelectorAll('[data-event-index]').forEach(node=>node.onclick=()=>{pause();const event=selected.events.rows[Number(node.dataset.eventIndex)];render(eventFrame(event.time??0))});document.addEventListener('keydown',event=>{if(event.target?.matches?.('input,select,textarea'))return;if(event.key==='ArrowLeft'){event.preventDefault();q('#previous').click()}else if(event.key==='ArrowRight'){event.preventDefault();q('#next').click()}else if(event.key===' '){event.preventDefault();q('#play').click()}});
 q('#copy-frame').onclick=async()=>{const row=trajectory[trajectoryIndex(currentFrame)]??null,events=(selected?.events.rows??[]).filter(event=>Math.abs(Number(event.time??0)-Number(row?.time??0))<=.011),context={kind:'mujica-frame-context',runId:selected?.id,resultHash:selected?.manifest?.resultHash,replayId:replay?.id??null,replayFrame:currentFrame,simulationStep:row?.step??null,timeSeconds:row?.time??null,healthy:row?.healthy??null,pitchRad:row?.pitchRad??null,bodyTiltRad:row?.bodyTiltRad??null,motionCommand:row?.motionCommand??null,measuredMotion:row?.measuredMotion??null,footContactForce:row?.footContactForce??null,action:row?.action??null,events};const text=JSON.stringify(context,null,2);try{await navigator.clipboard.writeText(text);q('#copy-status').textContent='Copied exact Run/frame context. Paste it to your Coding Agent.'}catch{const area=document.createElement('textarea');area.value=text;document.body.appendChild(area);area.select();document.execCommand('copy');area.remove();q('#copy-status').textContent='Copied frame context.'}};
-q('#replay-status').textContent=replay?replay.renderer+' · MuJoCo '+replay.mujocoVersion+' · '+replay.frameCount+' exact qpos frames · '+replay.settings.width+'×'+replay.settings.height:'Generate this Run again with mujica studio to add an authoritative MuJoCo replay.';q('#sampling').textContent=selected?'trajectory '+selected.trajectory.total+' rows · displayed '+trajectory.length+' · stride '+selected.trajectory.stride:'';render(0);}
+q('#replay-status').textContent=replay?replay.renderer+' · MuJoCo '+replay.mujocoVersion+' · '+replay.frameCount+' display frames from '+(replay.sourceFrameCount??replay.frameCount)+' authoritative qpos states · '+replay.settings.width+'×'+replay.settings.height:'Generate this Run again with mujica studio to add an authoritative MuJoCo replay.';q('#sampling').textContent=selected?'trajectory '+selected.trajectory.total+' authoritative rows · packaged '+trajectory.length+(selected.trajectory.sourceIndices?' exact replay-mapped states':' · stride '+selected.trajectory.stride):'';render(0);}
 
 const RT=S.researchTimeline??null,timelineEntries=RT?.entries??[],timelineParams=new URLSearchParams(location.hash.slice(1));
 const activeTimelineEntry=timelineEntries.find(entry=>entry.key===timelineParams.get('iteration'))??timelineEntries.find(entry=>entry.key===RT?.selectedKey)??null;
@@ -1168,7 +1473,7 @@ if(missionVisible){
   const missionSideContext=side=>side.run?{runId:side.run.id,resultHash:side.run.manifest?.resultHash,subject:side.run.subject,seed:side.run.manifest?.seed,task:side.run.inputs?.task,scenario:side.run.inputs?.scenario,mission:side.run.metrics?.mission,recoveryRelapse:{contract:side.run.inputs?.task?.recoveryRelapse??null,count:side.run.metrics?.recoveryRelapseCount??0},headlessArgv:['simulate','.', '--assembly',side.run.subject.assembly,'--controller',side.run.subject.controller,'--task',side.run.inputs?.task?.id,'--scenario',side.run.inputs?.scenario?.id,'--seed',String(side.run.manifest?.seed)]}:null;
   selectedMissionContext={kind:'mujica-continuous-mission-context',authority:'immutable-end-to-end-evidence',resetBoundary:{withinCase:'forbidden',betweenSuiteCases:'required'},baseline:missionSideContext(A),subject:missionSideContext(B),authorityBoundary:{skillRuns:'training-and-diagnosis',missionCase:'end-to-end-witness',missionSuiteJudge:'promotion-only',visualInput:'hypothesis-only'}};
 }
-const qualityKeys=['meanJointJerkRadPerSec3','meanBodyAngularJerkRadPerSec3','meanActionSlewRatePerSec','actuatorSaturationRate','meanFootSlipSpeedMps','peakFootContactImpactNPerSec','totalFootSlipDistanceM'];
+const qualityKeys=['meanJointJerkRadPerSec3','meanBodyAngularJerkRadPerSec3','meanActionSlewRatePerSec','actuatorSaturationRate','meanFootSlipSpeedMps','peakFootContactImpactNPerSec','peakFootContactForceNewton','totalFootSlipDistanceM'];
 const recoveryRun=Boolean(A.run?.metrics?.selfRightingTask||B.run?.metrics?.selfRightingTask);
 const metricSpecs=recoveryRun
   ? [['selfRightingSuccess',false],['timeToStableStandSeconds',true],['stableStandingDwellSeconds',false],['recoveryRelapseCount',true],['finalBodyTiltRad',true],['finalBaseHeightM',false],['minimumJointLimitMarginRad',false],['disallowedCollisionSteps',true]]
@@ -1342,36 +1647,46 @@ q('#copy-research-brief').onclick=async()=>{const observation=selectedBriefObser
 q('#use-current-frame').onclick=()=>{selectedCapture=null;updateObservationSource()};
 q('#copy-observation').onclick=async()=>{try{await copyText(JSON.stringify(observationDraft(),null,2));q('#observation-status').textContent='Copied schema-valid human hypothesis draft. Record it explicitly with mujica observation record.'}catch(error){q('#observation-status').textContent=error.message}};
 q('#download-observation').onclick=()=>{try{const text=JSON.stringify(observationDraft(),null,2)+'\\n',blob=new Blob([text],{type:'application/json'}),link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='mujica-observation-draft.json';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),0);q('#observation-status').textContent='Downloaded draft. Recording it remains an explicit CLI artifact action.'}catch(error){q('#observation-status').textContent=error.message}};
-q('#replay-status').textContent=T?'A device-reported qpos · B frozen-twin one-step prediction · '+A.replay.frameCount+' synchronized frames · geometry from Bundle '+H.bundle.id:H?'Device-reported qpos · '+A.replay.frameCount+' frames · geometry from frozen Bundle '+H.bundle.id+' · not visual ground truth':[A.replay&&('A '+A.replay.renderer+' · '+A.replay.frameCount+' exact qpos frames'),B.replay&&('B '+B.replay.renderer+' · '+B.replay.frameCount+' exact qpos frames')].filter(Boolean).join(' · ')||'Generate a Run with mujica studio to add an authoritative MuJoCo replay.';
+q('#replay-status').textContent=T?'A device-reported qpos · B frozen-twin one-step prediction · '+A.replay.frameCount+' synchronized display frames · geometry from Bundle '+H.bundle.id:H?'Device-reported qpos · '+A.replay.frameCount+' display frames from '+(A.replay.sourceFrameCount??A.replay.frameCount)+' states · geometry from frozen Bundle '+H.bundle.id+' · not visual ground truth':[A.replay&&('A '+A.replay.renderer+' · '+A.replay.frameCount+' display / '+(A.replay.sourceFrameCount??A.replay.frameCount)+' source states'),B.replay&&('B '+B.replay.renderer+' · '+B.replay.frameCount+' display / '+(B.replay.sourceFrameCount??B.replay.frameCount)+' source states')].filter(Boolean).join(' · ')||'Generate a Run with mujica studio to add an authoritative MuJoCo replay.';
 q('#sampling').textContent=T?'immutable audit window '+Number(clockTimes.at(-1)-clockTimes[0]).toFixed(3)+' s · '+H.trajectory.total+' state frames · '+T.summary.transitionCount+' one-step transitions':H?'immutable episode '+H.trajectory.total+' rows · displayed '+H.trajectory.rows.length+' · stride '+H.trajectory.stride:[A.run&&('A trajectory '+A.run.trajectory.total+' rows'),B.run&&('B trajectory '+B.run.trajectory.total+' rows')].filter(Boolean).join(' · ');
 render(0);
 </script></body></html>`;
 }
 
-export async function writeStudioSnapshot(projectDirectory: string, options: StudioSnapshotOptions = {}) {
+export async function writeStudioSnapshot(
+  projectDirectory: string,
+  options: StudioSnapshotOptions = {},
+  writeOptions: StudioWriteOptions = {},
+) {
   const project = await loadProject(projectDirectory); const snapshot = await buildStudioSnapshot(project.rootDir, options); const snapshotHash = hashJson(snapshot);
-  const id = `studio-${snapshotHash.slice(0, 16)}`; const target = join(project.rootDir, ".mujica", "studio", id);
+  const id = `studio-${snapshotHash.slice(0, 16)}`;
+  const studioRoot = resolve(
+    writeOptions.studioRoot
+      ?? process.env.MUJICA_STUDIO_ROOT
+      ?? join(project.rootDir, ".mujica", "studio"),
+  );
+  const target = join(studioRoot, id);
   if (!(await exists(join(target, "snapshot.json")))) await atomicDirectory(target, async (directory) => {
     const rendererBundle = await ensureStudioRendererBundle(project.rootDir, snapshot.renderer.sourceHash);
     const routes = buildStudioRouteProjection(snapshot);
-    await writeJson(join(directory, "snapshot.json"), snapshot);
-    if (options.replay) await cp(options.replay.path, join(directory, "replay"), { recursive: true });
-    if (options.compareReplay) await cp(options.compareReplay.path, join(directory, "comparison-replay"), { recursive: true });
+    await Bun.write(join(directory, "snapshot.json"), JSON.stringify(snapshot));
+    if (options.replay) await linkDerivedTree(options.replay.path, join(directory, "replay"));
+    if (options.compareReplay) await linkDerivedTree(options.compareReplay.path, join(directory, "comparison-replay"));
     if (options.researchTimeline) {
       const replayByRun = new Map<string, ReplayInput>();
       for (const entry of options.researchTimeline.entries) {
         replayByRun.set(entry.review.accepted.id, entry.acceptedReplay);
         replayByRun.set(entry.review.candidate.id, entry.candidateReplay);
       }
-      for (const [runId, replay] of replayByRun) await cp(replay.path, join(directory, "research-replays", runId), { recursive: true });
+      for (const [runId, replay] of replayByRun) await linkDerivedTree(replay.path, join(directory, "research-replays", runId));
     }
     const captureReplay = options.twinAudit?.hardwareCapture.replay ?? options.hardwareCapture?.replay;
-    if (captureReplay) await cp(captureReplay.path, join(directory, "hardware-replay"), { recursive: true });
-    if (options.twinAudit) await cp(options.twinAudit.predictionReplay.path, join(directory, "twin-replay"), { recursive: true });
+    if (captureReplay) await linkDerivedTree(captureReplay.path, join(directory, "hardware-replay"));
+    if (options.twinAudit) await linkDerivedTree(options.twinAudit.predictionReplay.path, join(directory, "twin-replay"));
     await copyStudioRendererBundle(rendererBundle, directory);
     await mkdir(join(directory, "data", "runs"), { recursive: true });
     for (const file of routes.files) {
-      await writeJson(join(directory, file.path), file.data);
+      await Bun.write(join(directory, file.path), JSON.stringify(file.data));
       await Bun.write(
         join(directory, file.path.replace(/\.json$/, ".js")),
         studioRouteDataScript(file.path, file.data),
@@ -1380,6 +1695,19 @@ export async function writeStudioSnapshot(projectDirectory: string, options: Stu
     await Bun.write(join(directory, "legacy.html"), studioHtml(snapshot));
     await Bun.write(join(directory, "index.html"), reactStudioHtml(routes.manifest));
   });
-  await writeJson(join(project.rootDir, ".mujica", "studio", "current.json"), { version: 1, id });
-  return { id, snapshotHash, path: target, indexPath: join(target, "index.html"), selectedRun: snapshot.selectedRun?.id ?? null, comparisonRun: snapshot.comparisonRun?.id ?? null, snapshot };
+  await writeJson(join(studioRoot, "current.json"), { version: 1, id });
+  const openPath = join(studioRoot, "open.html");
+  await Bun.write(openPath, studioOpenHtml(id));
+  const retention = await pruneStudioCache(studioRoot, { keep: DEFAULT_STUDIO_SNAPSHOT_RETENTION, preserve: [id], measure: false });
+  return {
+    id,
+    snapshotHash,
+    path: target,
+    indexPath: join(target, "index.html"),
+    openPath,
+    selectedRun: snapshot.selectedRun?.id ?? null,
+    comparisonRun: snapshot.comparisonRun?.id ?? null,
+    retention,
+    snapshot,
+  };
 }

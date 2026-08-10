@@ -6,6 +6,7 @@
     "survival": 50,
     "velocityTracking": 5,
     "upright": 30,
+    "peakTilt": 100,
     "planarExcursion": 5,
     "energy": 0.02,
     "smoothness": 0.01,

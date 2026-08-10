@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "id": "solo12-spine-active",
+  "name": "Solo12-informed clean-room quadruped with an actively driven roll spine",
+  "mjcf": "model.xml",
+  "mounts": [
+    {"id": "torso-sensor", "type": "sensor-bus", "site": "imu-site", "exclusive": false},
+    {"id": "torso-payload", "type": "payload-bay", "site": "payload-site", "exclusive": true},
+    {"id": "foot-array", "type": "foot-array", "site": "foot-array-site", "exclusive": true}
+  ],
+  "observations": [
+    {"name": "joint-position", "kind": "joint-position", "size": 13, "source": "qpos:joints", "unit": "rad"},
+    {"name": "joint-velocity", "kind": "joint-velocity", "size": 13, "source": "qvel:joints", "unit": "rad-s"},
+    {"name": "base-height", "kind": "body-state", "size": 1, "source": "qpos:root-height", "unit": "m"},
+    {"name": "base-orientation", "kind": "body-state", "size": 4, "source": "qpos:root-quaternion", "unit": "quaternion"},
+    {"name": "base-velocity", "kind": "body-state", "size": 6, "source": "qvel:root", "unit": "mixed"}
+  ],
+  "actions": [
+    {"name": "joint-torque", "kind": "actuator", "size": 12, "source": "actuator:legs", "unit": "nm", "low": -2.5, "high": 2.5},
+    {"name": "spine-torque", "kind": "actuator", "size": 1, "source": "actuator:spine-roll", "unit": "nm", "low": -1, "high": 1}
+  ],
+  "massKg": 2.501304,
+  "license": "Apache-2.0",
+  "attribution": "Original Mujica active-spine topology derived from the clean-room Solo12-informed primitive model; contains no copied upstream meshes, CAD, images, or source files",
+  "designProvenance": {
+    "basis": "adapted",
+    "sources": [
+      {
+        "id": "odri-solo12-hardware",
+        "role": "architecture",
+        "url": "https://github.com/open-dynamic-robot-initiative/open_robot_actuator_hardware",
+        "revision": "66af1522b4fba0ec4a1d7790e66f5e4652208d30",
+        "license": "BSD-3-Clause",
+        "inspectedPaths": [
+          "mechanics/quadruped_robot_12dof_v1/README.md",
+          "mechanics/leg_3dof_v1/README.md",
+          "mechanics/actuator_module_v1/README.md"
+        ]
+      },
+      {
+        "id": "odri-solo12-model",
+        "role": "mass-properties",
+        "url": "https://github.com/open-dynamic-robot-initiative/robot_properties_solo",
+        "revision": "2201f454f4caffa0cad307fa8cbd1d64dd844008",
+        "license": "BSD-3-Clause",
+        "inspectedPaths": [
+          "src/robot_properties_solo/resources/xacro/solo12.urdf.xacro",
+          "src/robot_properties_solo/resources/xacro/leg.xacro",
+          "src/robot_properties_solo/config.py"
+        ]
+      },
+      {
+        "id": "dynamic-ground-self-righting-review",
+        "role": "simulation-reference",
+        "url": "https://arxiv.org/abs/2402.16747",
+        "revision": "2024-02-26",
+        "license": "reference-only",
+        "inspectedPaths": ["paper"]
+      }
+    ],
+    "assumptions": [
+      {
+        "id": "preserved-solo12-plant",
+        "status": "derived",
+        "statement": "Leg geometry, leg mass properties, joint ranges, and the twelve 2.5 Nm actuator channels are byte-equivalent in intent to the qualified Solo12-informed plant.",
+        "sourceIds": ["odri-solo12-hardware", "odri-solo12-model"],
+        "validation": "Compile both Assemblies and require identical leg Action channels plus locked locomotion regression before promotion."
+      },
+      {
+        "id": "split-torso-inertia",
+        "status": "hypothesis",
+        "statement": "The sourced rigid torso mass and inertia are divided evenly between front and rear halves while preserving aggregate mass and approximate principal inertia.",
+        "sourceIds": ["odri-solo12-model"],
+        "validation": "Compare aggregate compiled mass and run sensitivity before any hardware claim."
+      },
+      {
+        "id": "active-roll-spine",
+        "status": "hypothesis",
+        "statement": "A plus-or-minus 0.8 rad roll joint with at most 1 Nm active torque lets the front and rear torso halves create a deliberate ground-reaction couple after passive articulation proved dynamically inert.",
+        "sourceIds": ["dynamic-ground-self-righting-review"],
+        "validation": "Use the same four frozen falls, readable leg targets, rocker, 2.5 Nm leg limit, collision predicate, and dynamic dwell gate; record the distinct waist torque and angle witness."
+      },
+      {
+        "id": "recovery-only-topology",
+        "status": "hypothesis",
+        "statement": "The active articulation may improve side-rise reachability but is not assumed to preserve accepted locomotion, stiffness, packaging, sealing, thermal limits, or physical robustness.",
+        "sourceIds": [],
+        "validation": "Do not promote the topology from the recovery probe; a later locked locomotion and hardware design review is mandatory."
+      }
+    ]
+  }
+}

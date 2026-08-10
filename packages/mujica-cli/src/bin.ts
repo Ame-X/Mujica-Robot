@@ -4,12 +4,12 @@ import { resolveProjectDirectory, WORKSPACE_MANIFEST } from "@mujica/core";
 import { failure } from "./contract";
 import { hardwareCaptureCommand, hardwareCaptureInspectCommand, hardwareCapturePlanInspectCommand, hardwareCapturePlanListCommand, hardwareExportCommand, hardwareVerifyCommand } from "./hardware";
 import {
-  assemblyCompareCommand, assemblyCompileCommand, assemblyInspectCommand, benchmarkLockCommand, calibrateCommand, calibrationInspectCommand, calibrationListCommand, calibrationPromoteCommand, candidateCommand, componentInspectCommand, componentListCommand, controllerInspectCommand, controllerListCommand, designAnalyzeCommand, designProbeCommand, designRenderCommand, designStudyCommand, diagnoseCommand, domainInspectCommand, domainListCommand, driverInspectCommand, driverListCommand, evaluateCommand, inspectCommand,
-  policiesCommand, policyInspectCommand, policyRequalifyCommand, policyRevisionInspectCommand, policyRevisionsCommand, researchCommand, revisionInspectCommand, revisionsCommand, simulateCommand, studioCaptureCommand, studioCommand, trainCommand, trainingResearchCommand, validateCommand,
+  assemblyCompareCommand, assemblyCompileCommand, assemblyInspectCommand, benchmarkLockCommand, calibrateCommand, calibrationInspectCommand, calibrationListCommand, calibrationPromoteCommand, candidateCommand, componentInspectCommand, componentListCommand, controllerInspectCommand, controllerListCommand, designAnalyzeCommand, designExperimentSeriesCommand, designProbeCommand, designRenderCommand, designStudyCommand, diagnoseCommand, domainInspectCommand, domainListCommand, driverInspectCommand, driverListCommand, evaluateCommand, inspectCommand,
+  policiesCommand, policyInspectCommand, policyRequalifyCommand, policyRevisionInspectCommand, policyRevisionsCommand, researchCommand, revisionInspectCommand, revisionsCommand, simulateCommand, studioCaptureCommand, studioCommand, studioGcCommand, studioLiveCommand, studioStorageCommand, trainCommand, trainingResearchCommand, validateCommand,
 } from "./commands";
 import { researchBriefCommand, researchBriefInspectCommand, researchLabInspectCommand, researchLabListCommand, researchLabRunCommand, researchLabStatusCommand, researchReviewInspectCommand, researchTimelineStudioCommand } from "./research-lab";
 import { evidenceInspectCommand, observationInspectCommand, observationListCommand, observationRecordCommand } from "./evidence";
-import { projectCreateCommand, projectInspectCommand, projectListCommand, projectReviewCommand, projectWorkCommand, workspaceStudioCommand } from "./project";
+import { projectCreateCommand, projectInspectCommand, projectListCommand, projectReviewCommand, projectWorkCommand, workspaceStudioCommand, workspaceStudioGcCommand } from "./project";
 import { twinAuditCommand, twinInspectCommand, twinStudioCommand } from "./twin";
 import { authorityCounterfactualCommand, authorityCounterfactualStudioCommand } from "./authority";
 import { reflexSearchCommand } from "./reflex";
@@ -41,12 +41,16 @@ USAGE
   mujica design analyze <project> --assembly ID [--samples N] [--json]
   mujica design study <project> --study ID [--json]
   mujica design probe <project> --study ID --candidate ID [--json]
-  mujica simulate <project> --assembly ID --controller ID --task ID --scenario ID [--seed N]
+  mujica design series <project> --series ID [--json]
+  mujica simulate <project> --assembly ID --controller ID --task ID --scenario ID [--seed N] [--checkpoint-steps N] [--full-trajectory]
   mujica studio <project> [--run ID] [--compare-run ID] [--json]
+  mujica studio <project> --live [--assembly ID] [--controller ID] [--task ID] [--scenario ID] [--objective ID] [--seed N] [--port N] [--diagnostic-trace] [--json]
   mujica studio <project> --research-lab ID [--session ID [--experiment ID]] [--json]
   mujica studio <project> --capture ID --episode ID [--json]
   mujica studio <project> --twin-audit ID [--json]
   mujica studio <project> --authority-counterfactual ID [--case ID] [--json]
+  mujica studio storage <project> ([--run ID] | --all) [--apply] [--json]
+  mujica studio gc <workspace-or-project> [--project ID] [--keep N] [--dry-run] [--preserve ID] [--json]
   mujica twin audit <project> --capture ID --episode ID [--json]
   mujica twin inspect <project> --audit ID [--transition N] [--json]
   mujica evidence inspect <project> (--run ID --time S [--compare-run ID] | --capture ID (--event N | --episode ID --time S)) [--json]
@@ -68,8 +72,8 @@ USAGE
   mujica policy-revisions <project> [--json]
   mujica policy-revision inspect <project> --revision ID [--json]
   mujica benchmark lock <project> --benchmark ID [--json]
-  mujica evaluate <project> --assembly ID --controller ID --benchmark ID [--json]
-  mujica diagnose <project> --assembly ID --controller ID --benchmark ID [--json]
+  mujica evaluate <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]
+  mujica diagnose <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]
   mujica candidate <project> --candidate ID [--apply] [--json]
   mujica research list <project> [--json]
   mujica research inspect|status <project> --lab ID [--json]
@@ -109,8 +113,12 @@ const CAPABILITIES = [
   { id: "design.analyze", usage: "mujica design analyze <project> --assembly ID [--samples N] [--json]", effect: "creates-artifact" },
   { id: "design.study", usage: "mujica design study <project> --study ID [--json]", effect: "creates-artifact" },
   { id: "design.probe", usage: "mujica design probe <project> --study ID --candidate ID [--json]", effect: "creates-artifact" },
-  { id: "simulate", usage: "mujica simulate <project> --assembly ID --controller ID --task ID --scenario ID [--seed N] [--json]", effect: "creates-artifact" },
-  { id: "studio", usage: "mujica studio <project> ([--run ID] [--compare-run ID] | --research-lab ID [--session ID [--experiment ID]] | --capture ID --episode ID | --twin-audit ID | --authority-counterfactual ID [--case ID]) [--json]", effect: "creates-artifact" },
+  { id: "design.series", usage: "mujica design series <project> --series ID [--json]", effect: "creates-artifact" },
+  { id: "simulate", usage: "mujica simulate <project> --assembly ID --controller ID --task ID --scenario ID [--seed N] [--checkpoint-steps N] [--full-trajectory] [--json]", effect: "creates-artifact" },
+  { id: "studio", usage: "mujica studio <project> ([--run ID] [--compare-run ID] | --live [--assembly ID] [--controller ID] [--task ID] [--scenario ID] | --research-lab ID [--session ID [--experiment ID]] | --capture ID --episode ID | --twin-audit ID | --authority-counterfactual ID [--case ID]) [--json]", effect: "creates-artifact" },
+  { id: "studio.live", usage: "mujica studio <project> --live [--assembly ID] [--controller ID] [--task ID] [--scenario ID] [--objective ID] [--seed N] [--port N] [--diagnostic-trace] [--json]", effect: "runs-local-service" },
+  { id: "studio.storage", usage: "mujica studio storage <project> ([--run ID] | --all) [--apply] [--json]", effect: "mode-dependent" },
+  { id: "studio.gc", usage: "mujica studio gc <workspace-or-project> [--project ID] [--keep N] [--dry-run] [--preserve ID] [--json]", effect: "mutates-local-cache" },
   { id: "twin.audit", usage: "mujica twin audit <project> --capture ID --episode ID [--json]", effect: "creates-artifact" },
   { id: "twin.inspect", usage: "mujica twin inspect <project> --audit ID [--transition N] [--json]", effect: "read-only" },
   { id: "evidence.inspect", usage: "mujica evidence inspect <project> (--run ID --time S [--compare-run ID] | --capture ID (--event N | --episode ID --time S)) [--json]", effect: "read-only" },
@@ -132,8 +140,8 @@ const CAPABILITIES = [
   { id: "policy-revisions", usage: "mujica policy-revisions <project> [--json]", effect: "read-only" },
   { id: "policy-revision.inspect", usage: "mujica policy-revision inspect <project> --revision ID [--json]", effect: "read-only" },
   { id: "benchmark.lock", usage: "mujica benchmark lock <project> --benchmark ID [--json]", effect: "mutates-project" },
-  { id: "evaluate", usage: "mujica evaluate <project> --assembly ID --controller ID --benchmark ID [--json]", effect: "read-only" },
-  { id: "diagnose", usage: "mujica diagnose <project> --assembly ID --controller ID --benchmark ID [--json]", effect: "read-only" },
+  { id: "evaluate", usage: "mujica evaluate <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]", effect: "creates-artifact" },
+  { id: "diagnose", usage: "mujica diagnose <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]", effect: "read-only" },
   { id: "candidate", usage: "mujica candidate <project> --candidate ID [--apply] [--json]", effect: "mode-dependent" },
   { id: "research.list", usage: "mujica research list <project> [--json]", effect: "read-only" },
   { id: "research.inspect", usage: "mujica research inspect <project> --lab ID [--json]", effect: "read-only" },
@@ -191,8 +199,47 @@ function printHuman(command: string, data: any): void {
     + `open=${data.htmlPath}\n`
     + `artifact=${data.path}\n`,
   );
+  else if (command === "design.series") process.stdout.write(
+    `design_series=${data.id}\n`
+    + `stage=${data.stage}\n`
+    + `retained_probe=${data.retainedProbe}\n`
+    + `exhausted=${data.exhaustedInterventionClasses.join(",")}\n`
+    + `next=${data.route.nextDevelopmentEmphasis}/${data.route.nextSurface}\n`
+    + `source_closure=${data.sourceClosureComplete ? "complete" : "legacy-result-only"}\n`
+    + `cached=${data.cached}\n`
+    + `open=${data.htmlPath}\n`
+    + `artifact=${data.path}\n`,
+  );
   else if (command === "simulate") process.stdout.write(`run=${data.runId}\nscore=${data.score.total}\nsurvival=${data.metrics.survivalRate}\nartifact=${data.artifactPath}\n`);
-  else if (command === "studio") process.stdout.write(`studio=${data.id}\nsource=${data.twinAudit?.id ?? (data.hardwareCapture ? `${data.hardwareCapture.id}/${data.hardwareCapture.episodeId}` : data.selectedRun ?? "none")}\nopen=${data.indexPath}\n`);
+  else if (command === "studio.live") process.stdout.write(`live_session=${data.sessionId}\nopen=${data.openPath}\nsubject=${data.subject.assembly}/${data.subject.controller}/${data.subject.task}/${data.subject.scenario}\n`);
+  else if (command === "studio.storage") {
+    if (data.kind === "mujica-run-compaction-result") process.stdout.write(
+      `dry_run=${data.dryRun}\n`
+      + `eligible_runs=${data.eligibleRuns}\n`
+      + `compacted_runs=${data.compactedRuns}\n`
+      + `source_trajectory_bytes=${data.sourceTrajectoryBytes}\n`
+      + `retained_compact_bytes=${data.retainedCompactBytes}\n`
+      + `reclaimed_bytes=${data.reclaimedBytes}\n`,
+    );
+    else process.stdout.write(
+      `dry_run=${data.dryRun}\n`
+      + `historical_runs=${data.totals.historicalRuns}\n`
+      + `live_sessions=${data.totals.liveSessions}\n`
+      + `verified_live_sessions=${data.live.verifiedSessions}\n`
+      + `invalid_live_sessions=${data.live.invalidSessions.length}\n`
+      + `total_logical_bytes=${data.totals.logicalBytes}\n`
+      + `trajectory_bytes=${data.classes.trajectory.logicalBytes}\n`
+      + `compact_replay_bytes=${data.classes["compact-replay"].logicalBytes}\n`
+      + `diagnostic_trace_bytes=${data.classes["diagnostic-trace"].logicalBytes}\n`
+      + `supporting_evidence_bytes=${data.classes["supporting-evidence"].logicalBytes}\n`
+      + `fixture_protected_runs=${data.historical.fixtureProtectedRuns}\n`
+      + `rerunnable_recipe_runs=${data.historical.rerunnableRecipeRuns}\n`
+      + `unclassified_runs=${data.historical.unclassifiedRuns}\n`
+      + `files_deleted=${data.recoveryBoundary.filesDeleted}\n`,
+    );
+  }
+  else if (command === "studio") process.stdout.write(`studio=${data.id}\nsource=${data.twinAudit?.id ?? (data.hardwareCapture ? `${data.hardwareCapture.id}/${data.hardwareCapture.episodeId}` : data.selectedRun ?? "none")}\nopen=${data.openPath ?? data.indexPath}\nartifact=${data.indexPath}\n`);
+  else if (command === "studio.gc") process.stdout.write(`studio_cache=${data.studioRoot}\ndry_run=${data.dryRun}\nbefore=${data.beforeCount}\nkept=${data.keptCount}\nremoved=${data.removedCount}\nremoved_logical_bytes=${data.removedLogicalBytes}\n`);
   else if (command === "twin.audit") process.stdout.write(`twin_audit=${data.id}\ntransitions=${data.transitionCount}\njoint_position_rmse_rad=${data.metrics.jointPositionRad.rmse}\nartifact=${data.path}\n`);
   else if (command === "twin.inspect") process.stdout.write(`twin_audit=${data.manifest.id}\ntransitions=${data.manifest.transitionCount}\n${data.transition ? `transition=${data.transition.index}\nbase_position_m=${data.transition.residual.basePositionNormM}\njoint_position_rad=${data.transition.residual.jointPositionNormRad}\n` : ""}path=${data.path}\n`);
   else if (command === "evidence.inspect") process.stdout.write(`context=${data.contextHash}\nkind=${data.kind}\nsource=${data.baseline?.runId ?? data.capture?.id}\n`);
@@ -212,7 +259,15 @@ function printHuman(command: string, data: any): void {
   else if (command === "train") process.stdout.write(`training_run=${data.trainingRunId}\npolicy=${data.policyId}\nsteps=${data.trainingMetrics.totalSteps}\n${data.trainingMetrics.warmStartPolicy ? `warm_start=${data.trainingMetrics.warmStartPolicy}\nmaximum_observed_mean_kl=${data.trainingMetrics.maximumObservedMeanKl}\n` : ""}${data.trainingMetrics.programReferenceMaximumObservedAppliedResidualRms != null ? `program_reference_maximum_applied_residual_rms=${data.trainingMetrics.programReferenceMaximumObservedAppliedResidualRms}\n` : ""}${data.trainingMetrics.selectedCheckpointSteps != null ? `checkpoint=${data.trainingMetrics.selectedCheckpointSteps}/${data.trainingMetrics.totalSteps}${data.trainingMetrics.restoredEarlierCheckpoint ? " restored" : " final"}\nprogram_equivalent_initial_policy=${data.trainingMetrics.selectedProgramEquivalentInitialPolicy ? "true" : "false"}\n` : ""}artifact=${data.policyPath}\n`);
   else if (command === "policy.requalify") process.stdout.write(`policy=${data.id}\nsource=${data.sourcePolicyId}\nassembly=${data.assembly}\nartifact=${data.path}\n`);
   else if (command === "policy.counterfactual") process.stdout.write(`counterfactual=${data.id}\nresult=${data.evaluation.causalAssessment.direction}\nscore_delta=${data.evaluation.delta.aggregateScore}\nviolations=${data.evaluation.delta.baselineViolationCount}->${data.evaluation.delta.candidateViolationCount}\nartifact=${data.path}\n`);
-  else if (command === "evaluate") process.stdout.write(`benchmark=${data.benchmark}\nscore=${data.evaluation.aggregateScore}\nlock=${data.lockHash}\n`);
+  else if (command === "evaluate") process.stdout.write(
+    `benchmark=${data.benchmark}\n`
+    + `score=${data.evaluation.aggregateScore}\n`
+    + `lock=${data.lockHash}\n`
+    + data.evidence.cases.map(
+      (item: any) => `case=${item.case}\trun=${item.runId}\tstudio=mujica ${item.studioArgv.map((value: string) => JSON.stringify(value)).join(" ")}`,
+    ).join("\n")
+    + "\n",
+  );
   else if (command === "diagnose") {
     const worst = data.cases[0]; const violationLines = worst?.violations.map((gate: any) => `${gate.id}: ${gate.metric}=${gate.value} ${gate.comparator} ${gate.threshold} margin=${gate.margin}`).join("\n") ?? ""; const hypotheses = worst?.hypotheses.map((item: any) => `hypothesis[${item.surface}]=${item.description}`).join("\n") ?? "";
     process.stdout.write(`benchmark=${data.benchmark}\nstatus=${data.status}\nscore=${data.aggregateScore}\ndelta=${data.aggregateDelta}\nviolations=${data.violationCount}\nworst_case=${data.worstCase ?? "none"}\n${violationLines}${violationLines ? "\n" : ""}${hypotheses}${hypotheses ? "\n" : ""}${worst ? `reproduce=mujica ${worst.reproduceArgv.map((value: string) => JSON.stringify(value)).join(" ")}\n` : ""}`);
@@ -256,18 +311,76 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
         ...(values.review === undefined ? {} : { review: values.review }),
       });
       else throw new Error("Usage: mujica project list|inspect|create|review|work ...");
+    } else if (command === "studio" && args[0] === "storage") {
+      args.shift();
+      commandId = "studio.storage";
+      const { values, positionals } = parseArgs({
+        args,
+        options: {
+          apply: { type: "boolean", default: false },
+          all: { type: "boolean", default: false },
+          run: { type: "string", multiple: true, default: [] },
+          json: { type: "boolean", default: false },
+          project: { type: "string" },
+        },
+        allowPositionals: true,
+      });
+      const input = one(positionals, "mujica studio storage <project>");
+      envelope = await studioStorageCommand(
+        await resolveProjectDirectory(input, values.project),
+        { apply: values.apply, all: values.all, runs: values.run },
+      );
+    } else if (command === "studio" && args[0] === "gc") {
+      args.shift();
+      commandId = "studio.gc";
+      const { values, positionals } = parseArgs({
+        args,
+        options: {
+          keep: { type: "string" },
+          "dry-run": { type: "boolean", default: false },
+          preserve: { type: "string", multiple: true, default: [] },
+          json: { type: "boolean", default: false },
+          project: { type: "string" },
+        },
+        allowPositionals: true,
+      });
+      const input = one(positionals, "mujica studio gc <workspace-or-project>");
+      const options = {
+        ...(values.keep === undefined ? {} : { keep: Number(values.keep) }),
+        dryRun: values["dry-run"],
+        preserve: values.preserve,
+      };
+      const workspaceGc = values.project === undefined && await Bun.file(`${input}/${WORKSPACE_MANIFEST}`).exists();
+      if (workspaceGc) envelope = await workspaceStudioGcCommand(input, options);
+      else envelope = await studioGcCommand(await resolveProjectDirectory(input, values.project), options);
     } else if (command === "validate" || command === "inspect" || command === "policies" || command === "revisions" || command === "policy-revisions" || command === "studio") {
-      const { values, positionals } = parseArgs({ args, options: { run: { type: "string" }, "compare-run": { type: "string" }, "research-lab": { type: "string" }, session: { type: "string" }, experiment: { type: "string" }, capture: { type: "string" }, episode: { type: "string" }, "twin-audit": { type: "string" }, "authority-counterfactual": { type: "string" }, case: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true });
+      const { values, positionals } = parseArgs({ args, options: { run: { type: "string" }, "compare-run": { type: "string" }, live: { type: "boolean", default: false }, assembly: { type: "string" }, controller: { type: "string" }, task: { type: "string" }, scenario: { type: "string" }, objective: { type: "string" }, seed: { type: "string", default: "42" }, port: { type: "string" }, "diagnostic-trace": { type: "boolean", default: false }, "research-lab": { type: "string" }, session: { type: "string" }, experiment: { type: "string" }, capture: { type: "string" }, episode: { type: "string" }, "twin-audit": { type: "string" }, "authority-counterfactual": { type: "string" }, case: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true });
       const input = one(positionals, `mujica ${command} <project>`);
       const workspaceStudio = command === "studio" && values.project === undefined && await Bun.file(`${input}/${WORKSPACE_MANIFEST}`).exists();
       if (workspaceStudio) {
-        if ([values.run, values["compare-run"], values["research-lab"], values.session, values.experiment, values.capture, values.episode, values["twin-audit"], values["authority-counterfactual"], values.case].some(Boolean)) {
+        if ([values.run, values["compare-run"], values.live, values.assembly, values.controller, values.task, values.scenario, values.objective, values["research-lab"], values.session, values.experiment, values.capture, values.episode, values["twin-audit"], values["authority-counterfactual"], values.case].some(Boolean)) {
           throw new Error("Workspace Studio does not accept project evidence selectors; pass --project ID to open one project");
         }
         envelope = await workspaceStudioCommand(input);
       } else {
       const project = await resolveProjectDirectory(input, values.project);
       if (command === "studio") {
+        if (values.live) {
+          if ([values.run, values["compare-run"], values["research-lab"], values.session, values.experiment, values.capture, values.episode, values["twin-audit"], values["authority-counterfactual"], values.case].some(Boolean)) {
+            throw new Error("Live Studio does not accept historical evidence selectors");
+          }
+          commandId = "studio.live";
+          envelope = await studioLiveCommand(project, {
+            ...(values.assembly === undefined ? {} : { assembly: values.assembly }),
+            ...(values.controller === undefined ? {} : { controller: values.controller }),
+            ...(values.task === undefined ? {} : { task: values.task }),
+            ...(values.scenario === undefined ? {} : { scenario: values.scenario }),
+            ...(values.objective === undefined ? {} : { objective: values.objective }),
+            seed: Number(values.seed),
+            ...(values.port === undefined ? {} : { port: Number(values.port) }),
+            diagnosticTrace: values["diagnostic-trace"],
+          });
+        } else {
         const reviewSelectorCount = [values["research-lab"], values.session, values.experiment].filter(Boolean).length;
         const captureSelectorCount = [values.capture, values.episode].filter(Boolean).length;
         if (values.case && !values["authority-counterfactual"]) throw new Error("Studio Authority Counterfactual requires --authority-counterfactual when --case is supplied");
@@ -281,6 +394,7 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
         else if (values["twin-audit"]) envelope = await twinStudioCommand(project, values["twin-audit"]);
         else if (values["authority-counterfactual"]) envelope = await authorityCounterfactualStudioCommand(project, values["authority-counterfactual"], values.case);
         else envelope = await studioCommand(project, values.run, values["compare-run"]);
+        }
       } else envelope = command === "validate" ? await validateCommand(project) : command === "inspect" ? await inspectCommand(project) : command === "policies" ? await policiesCommand(project) : command === "policy-revisions" ? await policyRevisionsCommand(project) : await revisionsCommand(project);
       }
     } else if (command === "twin") {
@@ -334,16 +448,17 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
       if (action === "compile") envelope = await assemblyCompileCommand(project, required(values.assembly, "assembly")); else if (action === "inspect") envelope = await assemblyInspectCommand(project, required(values.assembly, "assembly")); else if (action === "compare") envelope = await assemblyCompareCommand(project, required(values.from, "from"), required(values.to, "to")); else throw new Error("Usage: mujica assembly inspect|compile|compare ...");
     } else if (command === "design") {
       const action = args.shift(); commandId = `design.${action}`;
-      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, study: { type: "string" }, candidate: { type: "string" }, samples: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true });
+      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, study: { type: "string" }, candidate: { type: "string" }, series: { type: "string" }, samples: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true });
       const project = await resolveProjectDirectory(one(positionals, `mujica design ${action} <project>`), values.project);
       if (action === "render") envelope = await designRenderCommand(project, required(values.assembly, "assembly"));
       else if (action === "analyze") envelope = await designAnalyzeCommand(project, required(values.assembly, "assembly"), { ...(values.samples === undefined ? {} : { samples: Number(values.samples) }) });
       else if (action === "study") envelope = await designStudyCommand(project, required(values.study, "study"));
       else if (action === "probe") envelope = await designProbeCommand(project, required(values.study, "study"), required(values.candidate, "candidate"));
-      else throw new Error("Usage: mujica design render|analyze|study|probe <project> (--assembly ID [--samples N] | --study ID [--candidate ID]) [--json]");
+      else if (action === "series") envelope = await designExperimentSeriesCommand(project, required(values.series, "series"));
+      else throw new Error("Usage: mujica design render|analyze|study|probe|series <project> (--assembly ID [--samples N] | --study ID [--candidate ID] | --series ID) [--json]");
     } else if (command === "simulate") {
-      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, task: { type: "string" }, scenario: { type: "string" }, objective: { type: "string" }, seed: { type: "string", default: "42" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica simulate <project>"), values.project);
-      envelope = await simulateCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), task: required(values.task, "task"), scenario: required(values.scenario, "scenario"), ...(values.objective ? { objective: values.objective } : {}), seed: Number(values.seed) });
+      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, task: { type: "string" }, scenario: { type: "string" }, objective: { type: "string" }, seed: { type: "string", default: "42" }, "checkpoint-steps": { type: "string" }, "full-trajectory": { type: "boolean", default: false }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica simulate <project>"), values.project);
+      envelope = await simulateCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), task: required(values.task, "task"), scenario: required(values.scenario, "scenario"), ...(values.objective ? { objective: values.objective } : {}), seed: Number(values.seed), ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }), fullTrajectory: values["full-trajectory"] });
     } else if (command === "hardware") {
       const action = args.shift(); commandId = `hardware.${action}`; const { values, positionals } = parseArgs({ args, options: { target: { type: "string" }, bundle: { type: "string" }, evidence: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, `mujica hardware ${action} <project>`), values.project);
       if (action === "export") envelope = await hardwareExportCommand(project, required(values.target, "target")); else if (action === "verify") envelope = await hardwareVerifyCommand(project, required(values.bundle, "bundle"), required(values.evidence, "evidence")); else throw new Error("Usage: mujica hardware export|verify ...");
@@ -466,9 +581,9 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
     } else if (command === "benchmark") {
       const action = args.shift(); commandId = `benchmark.${action}`; if (action !== "lock") throw new Error("Usage: mujica benchmark lock ..."); const { values, positionals } = parseArgs({ args, options: { benchmark: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica benchmark lock <project>"), values.project); envelope = await benchmarkLockCommand(project, required(values.benchmark, "benchmark"));
     } else if (command === "evaluate") {
-      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, benchmark: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica evaluate <project>"), values.project); envelope = await evaluateCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), benchmark: required(values.benchmark, "benchmark") });
+      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, benchmark: { type: "string" }, "checkpoint-steps": { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica evaluate <project>"), values.project); envelope = await evaluateCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), benchmark: required(values.benchmark, "benchmark"), ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }) });
     } else if (command === "diagnose") {
-      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, benchmark: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica diagnose <project>"), values.project); envelope = await diagnoseCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), benchmark: required(values.benchmark, "benchmark") });
+      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, benchmark: { type: "string" }, "checkpoint-steps": { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica diagnose <project>"), values.project); envelope = await diagnoseCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), benchmark: required(values.benchmark, "benchmark"), ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }) });
     } else if (command === "candidate") {
       const { values, positionals } = parseArgs({ args, options: { candidate: { type: "string" }, apply: { type: "boolean", default: false }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica candidate <project>"), values.project); envelope = await candidateCommand(project, required(values.candidate, "candidate"), values.apply);
     } else if (command === "research") {

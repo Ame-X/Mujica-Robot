@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-in-motion-impact-clearance-ppo",
+  "name": "Solo12 per-leg impact-clearance PPO",
+  "kind": "ppo",
+  "entry": "trainer.py",
+  "model": "model.py"
+}

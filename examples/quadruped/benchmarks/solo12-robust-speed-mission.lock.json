@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "runtimeVersion": "0.2.0",
+  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
+  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "benchmarkId": "solo12-robust-speed-mission",
+  "benchmarkHash": "a7ee9f2b46adfd559d10532120fbe7428c901cb61c27f01aa72d6fddbe19ee5f",
+  "baselineAssemblyHash": "f77b441411c25e75769489c0514eb9ec1d6075c642237b5fba79e20afb9e9a66",
+  "baselineControllerHash": "3bdd43ee5c318f8c654eb62ceb9ba7b6ebfab6acfd53bc37df21d89c56822c04",
+  "objectiveHash": "555ca70522965820235fa7711264e4f6a3ae3d5d703ebe9bfc1851f0cd9109fa",
+  "cases": [
+    {
+      "id": "lateral-impact",
+      "taskHash": "27f40c4a4c0efdd47d3b809b3f777b51f31df545eb0708c02155b514a0a5487b",
+      "scenarioHash": "dac309ff0e091ad4f775df9774df9b60ee3025f5b0fbec27215d630598755e74",
+      "seed": 4201,
+      "weight": 1.5
+    },
+    {
+      "id": "loaded-backward-impact",
+      "taskHash": "27f40c4a4c0efdd47d3b809b3f777b51f31df545eb0708c02155b514a0a5487b",
+      "scenarioHash": "e6ab26d00465fdc83611b2b5ad2265c806ff16a10c5fcfbd8cf968d9c85816b6",
+      "seed": 4202,
+      "weight": 1.5
+    },
+    {
+      "id": "slippery-right-impact",
+      "taskHash": "27f40c4a4c0efdd47d3b809b3f777b51f31df545eb0708c02155b514a0a5487b",
+      "scenarioHash": "d618357ea7849b2a2fe00935fd95591258e421c446570992579cd628785898d9",
+      "seed": 4203,
+      "weight": 2
+    }
+  ],
+  "lockHash": "8f5564aee56a6b5042fc7abfb750e3a397db0d630dfc7f0e3cc745b7b4645d53"
+}

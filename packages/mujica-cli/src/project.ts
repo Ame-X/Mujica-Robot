@@ -9,10 +9,12 @@ import {
   developmentWorkOrderSchema,
   hashJson,
   idSchema,
+  listDesignExperimentSeriesIds,
   listResearchLabIds,
   listWorkspaceProjects,
   loadBenchmark,
   loadCandidate,
+  loadDesignExperimentSeries,
   loadDevelopmentCharter,
   loadObjective,
   loadProject,
@@ -28,13 +30,71 @@ import {
   type DevelopmentWorkOrder,
 } from "@mujica/core";
 import { success } from "./contract";
-import { writeWorkspaceStudioSnapshot } from "@mujica/studio";
-import { controllerIdentity, diagnosticGates, diagnosticHypotheses, evaluatePair, requireBenchmarkLock } from "./commands";
+import { pruneWorkspaceStudioCache, writeWorkspaceStudioSnapshot, type StudioCachePruneOptions } from "@mujica/studio";
+import { controllerIdentity, designExperimentSeriesCommand, diagnosticGates, diagnosticHypotheses, evaluatePair, requireBenchmarkLock } from "./commands";
 import { policyLabBaselineResolution, type PolicyLabBaselineResolution } from "./research-lab";
 
 async function exists(path: string): Promise<boolean> {
   try { await stat(path); return true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+}
+
+async function currentDesignExperimentSeries(projectRoot: string) {
+  const seriesRoot = join(projectRoot, ".mujica", "design-series");
+  const pointerPath = join(seriesRoot, "current.json");
+  if (!(await exists(pointerPath))) return null;
+  const pointer = JSON.parse(await readFile(pointerPath, "utf8"));
+  if (
+    pointer.version !== 1
+    || typeof pointer.id !== "string"
+    || !/^design-series-[a-f0-9]{16}$/.test(pointer.id)
+  ) throw new Error("Current Design Experiment Series pointer is invalid");
+  const artifactRoot = confined(seriesRoot, pointer.id);
+  const manifest = JSON.parse(await readFile(join(artifactRoot, "manifest.json"), "utf8"));
+  const resultBytes = await readFile(join(artifactRoot, "result.json"));
+  const result = JSON.parse(resultBytes.toString("utf8"));
+  if (
+    manifest.id !== pointer.id
+    || manifest.kind !== "mujica-design-experiment-series-result"
+    || manifest.completed !== true
+    || manifest.resultHash !== sha256(resultBytes)
+    || result.id !== pointer.id
+    || result.kind !== manifest.kind
+    || result.definition !== pointer.definition
+    || result.stage !== pointer.stage
+    || result.protectedMechanism?.passed !== true
+    || result.route?.trainingAuthorized !== false
+  ) throw new Error(`Design Experiment Series '${pointer.id}' failed integrity verification`);
+  const definition = await loadDesignExperimentSeries(projectRoot, result.definition);
+  if (hashJson(definition) !== result.definitionHash) return null;
+  if (
+    manifest.definitionHash !== result.definitionHash
+    || manifest.retainedProbe !== result.retainedProbe
+  ) throw new Error(`Design Experiment Series '${pointer.id}' manifest differs from its immutable result`);
+  for (let index = 0; index < manifest.probeIds.length; index += 1) {
+    const probeId = manifest.probeIds[index];
+    const probeManifest = JSON.parse(await readFile(confined(
+      join(projectRoot, ".mujica", "design-probes"),
+      `${probeId}/manifest.json`,
+    ), "utf8"));
+    if (
+      probeManifest.id !== probeId
+      || probeManifest.completed !== true
+      || probeManifest.resultHash !== manifest.probeResultHashes[index]
+    ) throw new Error(`Design Experiment Series '${pointer.id}' Probe '${probeId}' identity changed`);
+  }
+  return {
+    id: pointer.id as string,
+    hash: manifest.resultHash as string,
+    definition: result.definition as string,
+    stage: result.stage as string,
+    study: result.study as string,
+    candidate: result.candidate as string,
+    retainedProbe: result.retainedProbe as string,
+    exhaustedInterventionClasses: result.exhaustedInterventionClasses as string[],
+    sourceClosureComplete: result.sourceClosureComplete as boolean,
+    route: result.route,
+  };
 }
 
 export const PROJECT_TEMPLATES = [{
@@ -43,14 +103,59 @@ export const PROJECT_TEMPLATES = [{
   description: "Executable MuJoCo hexapod with a readable tripod gait, nominal capability stage, and contact evidence from six feet.",
 }] as const;
 
+export function researchLaneRegressionCoverage(
+  applicableBenchmarks: readonly string[],
+  primaryBenchmark: string,
+  declaredRegressions: readonly string[],
+) {
+  const required = [...new Set(
+    applicableBenchmarks.filter((id) => id !== primaryBenchmark),
+  )].sort();
+  const declared = [...new Set(declaredRegressions)].sort();
+  const declaredSet = new Set(declared);
+  const missing = required.filter((id) => !declaredSet.has(id));
+  return {
+    required,
+    declared,
+    missing,
+    complete: missing.length === 0,
+  };
+}
+
 async function developmentReviewIds(projectDirectory: string): Promise<string[]> {
-  const root = join(projectDirectory, "development-reviews");
-  if (!(await exists(root))) return [];
-  const ids = [];
-  for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (entry.isDirectory() && !entry.isSymbolicLink() && entry.name.startsWith("development-review-") && await exists(join(root, entry.name, "manifest.json"))) ids.push(entry.name);
+  const roots = [join(projectDirectory, "development-reviews")];
+  const override = await projectedArtifactRoot(
+    projectDirectory,
+    "MUJICA_DEVELOPMENT_REVIEW_ROOT",
+  );
+  if (override !== roots[0]) roots.push(override);
+  const ids = new Set<string>();
+  for (const root of roots) {
+    if (!(await exists(root))) continue;
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.isSymbolicLink() && entry.name.startsWith("development-review-") && await exists(join(root, entry.name, "manifest.json"))) ids.add(entry.name);
+    }
   }
-  return ids.sort();
+  return [...ids].sort();
+}
+
+async function projectedArtifactRoot(
+  projectDirectory: string,
+  environmentName:
+    | "MUJICA_DEVELOPMENT_REVIEW_ROOT"
+    | "MUJICA_DEVELOPMENT_WORK_ORDER_ROOT",
+): Promise<string> {
+  const override = process.env[environmentName]?.trim();
+  if (!override) {
+    return join(
+      projectDirectory,
+      environmentName === "MUJICA_DEVELOPMENT_REVIEW_ROOT"
+        ? "development-reviews"
+        : "development-work-orders",
+    );
+  }
+  const project = await loadProject(projectDirectory);
+  return join(resolve(override), project.manifest.id);
 }
 
 export async function projectListCommand(workspaceDirectory: string) {
@@ -293,7 +398,11 @@ export async function projectReviewCommand(input: string, options: { project?: s
   });
   const reviewHash = hashJson(review);
   const id = `development-review-${reviewHash.slice(0, 16)}`;
-  const target = join(project.rootDir, "development-reviews", id);
+  const reviewRoot = await projectedArtifactRoot(
+    project.rootDir,
+    "MUJICA_DEVELOPMENT_REVIEW_ROOT",
+  );
+  const target = join(reviewRoot, id);
   if (!(await exists(join(target, "manifest.json")))) await atomicDirectory(target, async (directory) => {
     await writeJson(join(directory, "review.json"), review);
     await writeJson(join(directory, "manifest.json"), {
@@ -312,7 +421,7 @@ export async function projectReviewCommand(input: string, options: { project?: s
     const constraintLines = design.constraints.map((constraint) => `- ${constraint.passed ? "PASS" : "FAIL"}: ${constraint.label} ${constraint.value} ${constraint.comparator} ${constraint.threshold} ${constraint.unit}`).join("\n");
     await writeFile(join(directory, "report.md"), `# Development Review ${id}\n\nNorth star: **${review.summary.status}**\n\n## Design envelope\n\n${constraintLines}\n\n## Capability stages\n\n${stageLines}\n`);
   });
-  await writeJson(join(project.rootDir, "development-reviews", "current.json"), { version: 1, id, reviewHash });
+  await writeJson(join(reviewRoot, "current.json"), { version: 1, id, reviewHash });
   const nextActions = [];
   if (!designPassed) nextActions.push({ id: "inspect-assembly", description: "Inspect the compiled Assembly and resource inventory before changing behavior", argv: ["assembly", "inspect", project.rootDir, "--assembly", assemblyId], effect: "read-only" as const });
   if (worstCases[0]) {
@@ -324,7 +433,18 @@ export async function projectReviewCommand(input: string, options: { project?: s
 }
 
 async function verifiedDevelopmentReview(projectDirectory: string, requestedId?: string): Promise<{ id: string; reviewHash: string; review: DevelopmentReview; path: string }> {
-  const root = join(projectDirectory, "development-reviews");
+  const projectRoot = join(projectDirectory, "development-reviews");
+  const projectedRoot = await projectedArtifactRoot(
+    projectDirectory,
+    "MUJICA_DEVELOPMENT_REVIEW_ROOT",
+  );
+  const root = requestedId
+    ? await exists(join(projectedRoot, requestedId, "manifest.json"))
+      ? projectedRoot
+      : projectRoot
+    : await exists(join(projectedRoot, "current.json"))
+      ? projectedRoot
+      : projectRoot;
   let id = requestedId;
   let pointer: Record<string, any> | null = null;
   if (!id) {
@@ -334,7 +454,7 @@ async function verifiedDevelopmentReview(projectDirectory: string, requestedId?:
     id = currentPointer.id;
   }
   if (!/^development-review-[a-f0-9]{16}$/.test(id)) throw new Error(`Invalid Development Review id '${id}'`);
-  const path = confined(projectDirectory, `development-reviews/${id}`);
+  const path = confined(root, id);
   const manifest = JSON.parse(await readFile(join(path, "manifest.json"), "utf8"));
   const review = developmentReviewSchema.parse(JSON.parse(await readFile(join(path, "review.json"), "utf8")));
   const reviewHash = hashJson(review);
@@ -459,6 +579,11 @@ export async function projectWorkCommand(input: string, options: { project?: str
     const program = await readFile(confined(project.rootDir, lab.program));
     const kind = laneKind(lab.execution.kind);
     const blockerCases = blockers.filter((item) => item.benchmark === lab.benchmark).map((item) => item.case);
+    const regressionCoverage = researchLaneRegressionCoverage(
+      review.benchmarks.map((benchmark) => benchmark.id),
+      lab.benchmark,
+      lab.regressions,
+    );
     lanes.push({
       id: `${kind}-${lab.id}`,
       kind,
@@ -468,6 +593,13 @@ export async function projectWorkCommand(input: string, options: { project?: str
       primaryBenchmark: lab.benchmark,
       blockerCases,
       regressions: lab.regressions,
+      regressionCoverage,
+      ...(lab.screening ? {
+        screening: {
+          ...lab.screening,
+          promotionAuthority: false as const,
+        },
+      } : {}),
       subject,
       ...(baseline ? { baseline: {
         mode: baseline.mode,
@@ -499,6 +631,24 @@ export async function projectWorkCommand(input: string, options: { project?: str
   const inceptionStage = nextUnevaluatedStage
     ? charter.capabilityStages.find((stage) => stage.id === nextUnevaluatedStage.id)
     : undefined;
+  let currentSeries = await currentDesignExperimentSeries(project.rootDir);
+  if (!currentSeries && inceptionStage) {
+    const matchingSeries = [];
+    for (const seriesId of await listDesignExperimentSeriesIds(project.rootDir)) {
+      const definition = await loadDesignExperimentSeries(project.rootDir, seriesId);
+      if (definition.stage === inceptionStage.id) matchingSeries.push(seriesId);
+    }
+    if (matchingSeries.length > 1) {
+      throw new Error(`Capability stage '${inceptionStage.id}' has multiple Design Experiment Series; run the intended 'mujica design series' command explicitly`);
+    }
+    if (matchingSeries.length === 1) {
+      await designExperimentSeriesCommand(project.rootDir, matchingSeries[0]!);
+      currentSeries = await currentDesignExperimentSeries(project.rootDir);
+    }
+  }
+  const inceptionSeries = currentSeries?.stage === inceptionStage?.id
+    ? currentSeries
+    : null;
   const inception: DevelopmentWorkOrder["inception"] = (
     review.summary.status === "DEVELOPMENT_REQUIRED"
     && review.summary.designPassed
@@ -523,21 +673,23 @@ export async function projectWorkCommand(input: string, options: { project?: str
       regressionBenchmarks: review.benchmarks
         .filter((benchmark) => benchmark.status === "PASS")
         .map((benchmark) => benchmark.id),
-      requiredArtifacts: [
-        "plan",
-        "task",
-        "scenarios",
-        "objective",
-        "benchmark",
-        "readable-controller",
-      ],
-      developmentEmphasis: lastPassedStageIndex >= 0
-        ? "behavior-heavy"
-        : "design-heavy",
+      requiredArtifacts: inceptionStage.inception.requiredArtifacts,
+      developmentEmphasis:
+        inceptionSeries?.route.nextDevelopmentEmphasis
+        ?? inceptionStage.inception.developmentEmphasis,
+      rationale:
+        inceptionSeries?.route.rationale
+        ?? inceptionStage.inception.rationale,
+      switchCondition:
+        inceptionSeries?.route.switchCondition
+        ?? inceptionStage.inception.switchCondition,
+      experimentSeries: inceptionSeries,
       authorityBoundary: {
         mechanismFirst: true,
         trainingAuthorized: false,
         benchmarkLockRequired: true,
+        designFeasibilityRequired:
+          inceptionStage.inception.requiredArtifacts.includes("design-study"),
         capabilityClaim: "new-applicable-evidence-required",
       },
       reviewArgv: [
@@ -558,6 +710,8 @@ export async function projectWorkCommand(input: string, options: { project?: str
         ? "CAPABILITY_INCEPTION_REQUIRED" as const
       : lanes.length === 0
         ? "NO_ELIGIBLE_LANES" as const
+        : lanes.some((lane) => !lane.regressionCoverage.complete)
+          ? "REGRESSION_COVERAGE_REQUIRED" as const
         : uncoveredSurfaces.length
           ? "PARTIALLY_ROUTED" as const
           : "READY" as const;
@@ -582,7 +736,11 @@ export async function projectWorkCommand(input: string, options: { project?: str
   });
   const workOrderHash = hashJson(workOrder);
   const id = `development-work-order-${workOrderHash.slice(0, 16)}`;
-  const target = join(project.rootDir, "development-work-orders", id);
+  const workOrderRoot = await projectedArtifactRoot(
+    project.rootDir,
+    "MUJICA_DEVELOPMENT_WORK_ORDER_ROOT",
+  );
+  const target = join(workOrderRoot, id);
   if (!(await exists(join(target, "manifest.json")))) await atomicDirectory(target, async (directory) => {
     await writeJson(join(directory, "work-order.json"), workOrder);
     await writeJson(join(directory, "manifest.json"), {
@@ -597,18 +755,22 @@ export async function projectWorkCommand(input: string, options: { project?: str
       completed: true,
     });
     const inceptionReport = inception
-      ? `\n\n## Capability inception\n\n- Stage: ${inception.stage.id}\n- Question: ${inception.stage.question}\n- Development emphasis: ${inception.developmentEmphasis}\n- Required artifacts: ${inception.requiredArtifacts.join(", ")}\n- Regression Benchmarks: ${inception.regressionBenchmarks.join(", ") || "none"}\n`
+      ? `\n\n## Capability inception\n\n- Stage: ${inception.stage.id}\n- Question: ${inception.stage.question}\n- Development emphasis: ${inception.developmentEmphasis}\n- Rationale: ${inception.rationale}\n- Required artifacts: ${inception.requiredArtifacts.join(", ")}\n- Switch condition: ${inception.switchCondition}\n- Regression Benchmarks: ${inception.regressionBenchmarks.join(", ") || "none"}\n${inception.experimentSeries ? `- Experiment Series: ${inception.experimentSeries.id}\n- Retained Probe: ${inception.experimentSeries.retainedProbe}\n- Exhausted intervention classes: ${inception.experimentSeries.exhaustedInterventionClasses.join(", ")}\n- Frozen source closure: ${inception.experimentSeries.sourceClosureComplete ? "complete" : "legacy result-only"}\n` : ""}`
       : "";
-    await writeFile(join(directory, "report.md"), `# Development Work Order ${id}\n\nStatus: **${status}**\n\nBlockers: ${blockers.length}\n\nEligible lanes: ${lanes.length}\n\n${lanes.map((lane) => `- ${lane.kind}: ${lane.researchLab} → ${lane.primaryBenchmark}`).join("\n") || "- No eligible Research Lab."}${inceptionReport}\n`);
+    await writeFile(join(directory, "report.md"), `# Development Work Order ${id}\n\nStatus: **${status}**\n\nBlockers: ${blockers.length}\n\nEligible lanes: ${lanes.length}\n\n${lanes.map((lane) => `- ${lane.kind}: ${lane.researchLab} → ${lane.primaryBenchmark}${lane.regressionCoverage.complete ? "" : ` · missing regressions: ${lane.regressionCoverage.missing.join(", ")}`}`).join("\n") || "- No eligible Research Lab."}${inceptionReport}\n`);
   });
-  await writeJson(join(project.rootDir, "development-work-orders", "current.json"), { version: 1, id, workOrderHash });
+  await writeJson(join(workOrderRoot, "current.json"), { version: 1, id, workOrderHash });
   return success("project.work", { id, workOrderHash, path: target, workOrder }, project, [{ kind: "development-work-order", id, path: target, immutable: true }], [
-    ...lanes.map((lane) => ({ id: `run-${lane.id}`, description: `Run one ${lane.kind} experiment through '${lane.researchLab}'`, argv: lane.runArgv, effect: "mutates-project" as const })),
+    ...lanes.filter((lane) => lane.regressionCoverage.complete).map((lane) => ({ id: `run-${lane.id}`, description: `Run one ${lane.kind} experiment through '${lane.researchLab}'`, argv: lane.runArgv, effect: "mutates-project" as const })),
     ...(inception ? [{
       id: `inspect-${inception.stage.id}-inception`,
-      description: `Inspect project definitions before authoring the '${inception.stage.id}' capability artifacts named by this Work Order`,
-      argv: ["project", "inspect", project.rootDir],
-      effect: "read-only" as const,
+      description: inception.experimentSeries
+        ? `Inspect the retained mechanism and falsified intervention series before changing the '${inception.stage.id}' capability`
+        : `Inspect project definitions before authoring the '${inception.stage.id}' capability artifacts named by this Work Order`,
+      argv: inception.experimentSeries
+        ? ["design", "series", project.rootDir, "--series", inception.experimentSeries.definition]
+        : ["project", "inspect", project.rootDir],
+      effect: inception.experimentSeries ? "creates-artifact" as const : "read-only" as const,
     }] : []),
     { id: "open-studio", description: "Inspect blockers and eligible lanes beside robot evidence", argv: ["studio", project.rootDir], effect: "creates-artifact" as const },
   ]);
@@ -669,5 +831,13 @@ export async function workspaceStudioCommand(workspaceDirectory: string) {
     workspace: workspace.manifest,
     projects: result.snapshot.projects.map((project) => ({ id: project.id, name: project.name, studio: project.studio?.id ?? null })),
     indexPath: result.indexPath,
+    openPath: result.openPath,
+    retention: result.retention,
   }, undefined, [{ kind: "workspace-studio-snapshot", id: result.id, path: result.path, immutable: false }]);
+}
+
+export async function workspaceStudioGcCommand(workspaceDirectory: string, options: StudioCachePruneOptions = {}) {
+  const workspace = await loadWorkspace(workspaceDirectory);
+  const result = await pruneWorkspaceStudioCache(join(workspace.rootDir, ".mujica", "studio"), options);
+  return success("studio.gc", { ...result, workspace: workspace.manifest });
 }

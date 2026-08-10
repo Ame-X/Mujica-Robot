@@ -22,7 +22,7 @@ import {
 } from "@mujica/core";
 import { success } from "./contract";
 import {
-  harnessSourceHash,
+  evaluatorSourceHash,
   invokeRuntime,
   runtimeCompiled,
   runtimeSourceHash,
@@ -34,6 +34,7 @@ import {
   researchDecision,
   studioCommand,
 } from "./commands";
+import { verifiedRunReplaySource } from "./run-artifact";
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -214,9 +215,9 @@ export async function authorityCounterfactualCommand(
     policyHash,
     profile: candidateProfile,
   });
-  const [sourceHash, harnessHash] = await Promise.all([
+  const [sourceHash, evaluatorHash] = await Promise.all([
     runtimeSourceHash(),
-    harnessSourceHash(),
+    evaluatorSourceHash(),
   ]);
 
   const evaluate = async (
@@ -238,7 +239,7 @@ export async function authorityCounterfactualCommand(
       const result = await invokeRuntime("simulate", {
         runtimeVersion,
         runtimeSourceHash: sourceHash,
-        harnessSourceHash: harnessHash,
+        evaluatorSourceHash: evaluatorHash,
         projectDir: project.rootDir,
         modelPath: assembly.modelPath,
         compiled: runtimeCompiled(assembly),
@@ -255,8 +256,15 @@ export async function authorityCounterfactualCommand(
         authorityProfileHash: profileHash,
       });
       const runRoot = confined(project.rootDir, `runs/${result.runId}`);
+      const runManifest = JSON.parse(
+        await readFile(join(runRoot, "manifest.json"), "utf8"),
+      );
+      const replaySource = await verifiedRunReplaySource(runRoot, runManifest);
       const behaviorHash = hashJson({
-        trajectory: sha256(await readFile(join(runRoot, "trajectory.ndjson"))),
+        replay: replaySource.hash,
+        trajectoryEvidence: runManifest.storage?.trajectoryEvidenceHash
+          ?? replaySource.controlRateEvidenceHash
+          ?? replaySource.hash,
         events: sha256(await readFile(join(runRoot, "events.ndjson"))),
         metrics: sha256(await readFile(join(runRoot, "metrics.json"))),
         score: sha256(await readFile(join(runRoot, "score.json"))),

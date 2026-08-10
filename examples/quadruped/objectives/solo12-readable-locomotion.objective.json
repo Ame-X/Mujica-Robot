@@ -35,7 +35,7 @@
     "maximumMeanActionSlewRatePerSec": 8,
     "maximumActuatorSaturationRate": 0.2,
     "maximumMeanFootSlipSpeedMps": 0.021,
-    "maximumPeakFootContactImpactNPerSec": 6000,
+    "maximumPeakFootContactForceNewton": 20,
     "minimumJointLimitMarginRad": 0.08,
     "maximumPeakActuator": 2.5,
     "maximumDisallowedCollisionSteps": 0,

@@ -92,11 +92,18 @@
         "validation": "Static studies must report joint margin in every required pose; hardware cable routing must be reviewed before widening limits."
       },
       {
-        "id": "primitive-collision-envelope",
-        "status": "hypothesis",
-        "statement": "Primitive torso, actuator-pod, link, and foot collision shapes conservatively represent the open hardware without copying its meshes.",
-        "sourceIds": [],
-        "validation": "Human visual review plus collision-free standing/fall Design Studies; later compare selected clearances against licensed CAD if exact assets are intentionally imported."
+        "id": "torso-collision-envelope",
+        "status": "derived",
+        "statement": "The primitive torso box wraps the axis-aligned bounds of the BSD-3-Clause Solo12 base mesh: x [-224.1, 224.1] mm, y [-109.5, 109.5] mm, and z [-25, 28] mm. The source mesh is inspected locally but is not copied into Mujica.",
+        "sourceIds": ["odri-solo12-model"],
+        "validation": "Recompute the upstream mesh bounds at the pinned revision and require the authored box to contain them without inheriting the 300 mm overall robot width as the base width."
+      },
+      {
+        "id": "limb-collision-envelope",
+        "status": "derived",
+        "statement": "Primitive actuator-pod, link, and foot shapes approximate the open hardware without copying its meshes; the 14 mm lower-link capsule is a conservative rounding of the source mesh's approximately 13.5 mm half-width.",
+        "sourceIds": ["odri-solo12-model"],
+        "validation": "Human visual review plus collision-free standing/fall Design Studies; compare critical clearances against the pinned licensed mesh bounds before treating a controller collision as physical evidence."
       },
       {
         "id": "contact-numerics",

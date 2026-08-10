@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "solo12-recovery-spine-roll",
+  "name": "Solo12-informed quadruped with a passive roll spine and recovery rocker",
+  "base": "solo12-spine-roll",
+  "components": [
+    {"id": "body-imu", "component": "body-imu", "mount": "torso-sensor"},
+    {"id": "motion-command-input", "component": "motion-command-input", "mount": "torso-sensor"},
+    {"id": "foot-force-kit", "component": "foot-force-sensor", "mount": "foot-array"},
+    {"id": "recovery-rocker", "component": "solo12-recovery-rocker", "mount": "torso-payload"}
+  ]
+}

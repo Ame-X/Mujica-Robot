@@ -71,6 +71,28 @@ export const developmentCharterSchema = z.object({
     name: z.string().min(1),
     question: z.string().min(1),
     status: z.enum(["planned", "active", "accepted"]),
+    inception: z.object({
+      developmentEmphasis: z.enum([
+        "design-heavy",
+        "balanced",
+        "behavior-heavy",
+        "design-reassessment",
+      ]),
+      rationale: z.string().min(1),
+      requiredArtifacts: z.array(z.enum([
+        "plan",
+        "task",
+        "scenarios",
+        "objective",
+        "benchmark",
+        "design-study",
+        "readable-controller",
+      ])).min(1).refine(
+        (items) => new Set(items).size === items.length,
+        "capability inception required artifacts must be unique",
+      ),
+      switchCondition: z.string().min(1),
+    }).strict(),
     evidenceScopes: z.array(z.object({
       assembly: idSchema,
       controller: idSchema,
@@ -107,6 +129,41 @@ export const projectInceptionStudySchema = z.object({
   conductedAt: z.string().date(),
   question: z.string().min(1),
   missionAssumptions: z.array(z.string().min(1)).min(1),
+  discovery: z.object({
+    tracks: z.array(z.object({
+      id: idSchema,
+      question: z.string().min(1),
+      evidenceKinds: z.array(z.enum([
+        "repository",
+        "official-documentation",
+        "paper",
+        "license",
+        "physical-demonstration",
+      ])).min(1).refine(
+        (items) => new Set(items).size === items.length,
+        "Prior Art Study track evidence kinds must be unique",
+      ),
+      evidence: z.array(idSchema).min(2).refine(
+        (items) => new Set(items).size === items.length,
+        "Prior Art Study track evidence ids must be unique",
+      ),
+    }).strict()).min(3).refine(
+      (tracks) => new Set(tracks.map((track) => track.id)).size === tracks.length,
+      "Prior Art Study discovery track ids must be unique",
+    ),
+    stopCondition: z.string().min(1),
+    knownUnknowns: z.array(z.string().min(1)).min(1),
+    refreshTriggers: z.array(z.enum([
+      "new-capability",
+      "structural-failure",
+      "mission-change",
+      "license-change",
+      "source-staleness",
+    ])).min(2).refine(
+      (items) => new Set(items).size === items.length,
+      "Prior Art Study refresh triggers must be unique",
+    ),
+  }).strict(),
   inspection: z.object({
     method: z.string().min(1),
     repositories: z.array(z.object({
@@ -147,6 +204,18 @@ export const projectInceptionStudySchema = z.object({
     (sources) => new Set(sources.map((source) => source.id)).size === sources.length,
     "Prior Art Study source ids must be unique",
   ),
+  supplementalEvidence: z.array(z.object({
+    id: idSchema,
+    kind: z.enum(["paper", "official-documentation", "manufacturer-documentation"]),
+    title: z.string().min(1),
+    url: z.string().url(),
+    publishedAt: z.string().date(),
+    findings: z.array(z.string().min(1)).min(1),
+    reuseBoundary: z.string().min(1),
+  }).strict()).refine(
+    (items) => new Set(items.map((item) => item.id)).size === items.length,
+    "Prior Art Study supplemental evidence ids must be unique",
+  ),
   decision: z.object({
     route: z.enum(["adapt", "fork", "combine", "original"]),
     selectedSources: z.array(idSchema),
@@ -165,6 +234,19 @@ export const projectInceptionStudySchema = z.object({
   }).strict(),
 }).strict().superRefine((study, context) => {
   const sources = new Map(study.sources.map((source) => [source.id, source]));
+  const evidenceIds = new Set([
+    ...study.sources.map((source) => source.id),
+    ...study.supplementalEvidence.map((evidence) => evidence.id),
+  ]);
+  for (const track of study.discovery.tracks) {
+    for (const evidence of track.evidence) {
+      if (!evidenceIds.has(evidence)) context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["discovery", "tracks"],
+        message: `discovery track '${track.id}' references undeclared evidence '${evidence}'`,
+      });
+    }
+  }
   for (const selected of study.decision.selectedSources) {
     if (!sources.has(selected)) context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -339,6 +421,7 @@ export const designStudySchema = z.object({
         minimumSelfRightingSuccess: z.number().min(0).max(1),
         maximumDisallowedCollisionSteps: z.number().int().nonnegative(),
         minimumJointLimitMarginRad: z.number().finite(),
+        minimumFourFootSupportDwellSeconds: z.number().finite().positive(),
       }).strict(),
       switchBackIf: z.string().min(1),
     }).strict().optional(),
@@ -354,13 +437,139 @@ export const designStudySchema = z.object({
   }).strict(),
 }).strict();
 
+const designExperimentSeriesRouteSchema = z.object({
+  nextDevelopmentEmphasis: z.enum([
+    "design-heavy",
+    "balanced",
+    "behavior-heavy",
+    "design-reassessment",
+  ]),
+  nextSurface: z.enum(["design", "controller", "training"]),
+  rationale: z.string().min(1),
+  switchCondition: z.string().min(1),
+  trainingAuthorized: z.literal(false),
+}).strict();
+
+export const designExperimentSeriesSchema = z.object({
+  version: z.literal(1),
+  id: idSchema,
+  name: z.string().min(1),
+  stage: idSchema,
+  study: idSchema,
+  candidate: idSchema,
+  experiments: z.array(z.object({
+    probe: z.string().regex(/^design-probe-[a-f0-9]{16}$/),
+    hypothesis: z.string().min(1),
+    interventionClass: idSchema,
+    surface: z.enum(["design", "controller", "training"]),
+    disposition: z.enum(["retain", "revert"]),
+    sourceEvidence: z.enum(["frozen", "result-only"]),
+    resultEvidence: z.object({
+      resultHash: z.string().regex(/^[a-f0-9]{64}$/),
+      controller: idSchema,
+      controllerHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+      outcome: z.enum([
+        "DYNAMIC_PROBE_PASSED",
+        "PARTIAL_DYNAMIC_MECHANISM_OBSERVED",
+        "NO_DYNAMIC_MECHANISM_OBSERVED",
+      ]),
+      gatePassed: z.boolean(),
+      scenarios: z.array(z.object({
+        scenario: idSchema,
+        fourFootSupportDwellSeconds: z.number().finite().nonnegative(),
+        disallowedCollisionSteps: z.number().int().nonnegative(),
+        minimumJointLimitMarginRad: z.number().finite(),
+        finalBodyTiltRad: z.number().finite(),
+        finalBaseHeightM: z.number().finite(),
+      }).strict()).min(1)
+        .refine((items) => new Set(items.map((item) => item.scenario)).size === items.length, "result evidence scenarios must be unique"),
+    }).strict().optional(),
+  }).strict()).min(2),
+  retainedProbe: z.string().regex(/^design-probe-[a-f0-9]{16}$/),
+  exhaustedInterventionClasses: z.array(idSchema).min(1),
+  protectedMechanism: z.object({
+    requiredScenarios: z.array(idSchema).min(1),
+    minimumFourFootSupportDwellSeconds: z.number().finite().positive(),
+    maximumDisallowedCollisionSteps: z.number().int().nonnegative(),
+    minimumJointLimitMarginRad: z.number().finite().nonnegative(),
+  }).strict(),
+  route: designExperimentSeriesRouteSchema,
+  authorityBoundary: z.object({
+    prioritization: z.literal("derived-experiment-series"),
+    capabilityAcceptance: z.literal("none"),
+    promotion: z.literal("locked-judge-only"),
+  }).strict(),
+}).strict().superRefine((series, context) => {
+  const probes = series.experiments.map((experiment) => experiment.probe);
+  if (new Set(probes).size !== probes.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["experiments"], message: "experiment probe ids must be unique" });
+  }
+  const retained = series.experiments.filter((experiment) => experiment.disposition === "retain");
+  if (retained.length !== 1 || retained[0]?.probe !== series.retainedProbe) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["retainedProbe"], message: "retainedProbe must name the one retained experiment" });
+  }
+  for (const [index, experiment] of series.experiments.entries()) {
+    if (experiment.sourceEvidence === "result-only" && !experiment.resultEvidence) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["experiments", index, "resultEvidence"],
+        message: "result-only experiments require portable resultEvidence",
+      });
+    }
+  }
+  if (new Set(series.exhaustedInterventionClasses).size !== series.exhaustedInterventionClasses.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["exhaustedInterventionClasses"], message: "exhausted intervention classes must be unique" });
+  }
+  for (const interventionClass of series.exhaustedInterventionClasses) {
+    if (!series.experiments.some((experiment) =>
+      experiment.interventionClass === interventionClass && experiment.disposition === "revert"
+    )) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["exhaustedInterventionClasses"],
+        message: `exhausted intervention class '${interventionClass}' needs a reverted experiment`,
+      });
+    }
+  }
+  if (new Set(series.protectedMechanism.requiredScenarios).size !== series.protectedMechanism.requiredScenarios.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["protectedMechanism", "requiredScenarios"], message: "protected mechanism scenarios must be unique" });
+  }
+});
+
+const controllerExecutionStageSchema = z.object({
+  id: idSchema,
+  periodSteps: z.number().int().positive().max(1_000_000),
+  phaseSteps: z.number().int().nonnegative().max(999_999),
+}).strict().refine(
+  (stage) => stage.phaseSteps < stage.periodSteps,
+  "phaseSteps must be smaller than periodSteps",
+);
+
+const controllerExecutionSchema = z.object({
+  kind: z.literal("deterministic-multi-rate-v1"),
+  stages: z.array(controllerExecutionStageSchema).min(1).max(16)
+    .refine(
+      (stages) => new Set(stages.map((stage) => stage.id)).size === stages.length,
+      "Controller execution stage ids must be unique",
+  ),
+}).strict();
+
+export const policyActorExecutionSchema = z.object({
+  kind: z.literal("deterministic-actor-hold-v1"),
+  periodSteps: z.number().int().positive().max(1_000_000),
+  phaseSteps: z.literal(0),
+  hold: z.literal("zero-order-hold"),
+}).strict();
+
 export const controllerSchema = z.discriminatedUnion("kind", [
   z.object({
     version: z.literal(1), id: idSchema, name: z.string().min(1), kind: z.literal("program"), entry: relativeFileSchema,
     interface: z.object({
       requiredObservations: z.array(z.object({ name: idSchema, size: z.number().int().positive() }).strict()).min(1).refine((channels) => new Set(channels.map((channel) => channel.name)).size === channels.length, "required Observation names must be unique"),
       actionChannels: z.array(z.object({ name: idSchema, size: z.number().int().positive(), low: z.number().finite(), high: z.number().finite() }).strict().refine((value) => value.low <= value.high, "low must not exceed high")).min(1).refine((channels) => new Set(channels.map((channel) => channel.name)).size === channels.length, "Action channel names must be unique"),
+      runtimeContext: z.literal("compiled-mujoco-v1").optional(),
     }).strict(),
+    execution: controllerExecutionSchema.optional(),
     config: z.record(z.unknown()).default({}),
     smokeTest: z.object({
       assembly: idSchema,
@@ -369,7 +578,15 @@ export const controllerSchema = z.discriminatedUnion("kind", [
       objective: idSchema.optional(),
     }).strict().optional(),
   }).strict(),
-  z.object({ version: z.literal(1), id: idSchema, name: z.string().min(1), kind: z.literal("policy"), policy: idSchema, deterministic: z.boolean().default(true) }).strict(),
+  z.object({
+    version: z.literal(1),
+    id: idSchema,
+    name: z.string().min(1),
+    kind: z.literal("policy"),
+    policy: idSchema,
+    deterministic: z.boolean().default(true),
+    execution: policyActorExecutionSchema.optional(),
+  }).strict(),
 ]);
 
 const residualGateScalarSchema = z.union([
@@ -607,6 +824,9 @@ const causalMissionTaskSchema = z.object({
     maximumBodyTiltRad: z.number().finite().min(0).max(Math.PI),
     maximumLinearSpeedMps: z.number().finite().nonnegative(),
     maximumAngularSpeedRadPerSec: z.number().finite().nonnegative(),
+    maximumPlanarTrackingErrorMps: z.number().finite().nonnegative().optional(),
+    maximumYawRateTrackingErrorRadPerSec: z.number().finite().nonnegative().optional(),
+    measurementWindowSeconds: z.number().finite().positive().optional(),
     holdSeconds: z.number().finite().positive(),
   }).strict(),
   recoveryRelapse: z.object({
@@ -618,6 +838,9 @@ const causalMissionTaskSchema = z.object({
   const aligned = (seconds: number) => Math.abs(seconds * task.controlHz - Math.round(seconds * task.controlHz)) <= 1e-9;
   if (!aligned(task.durationSeconds)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["durationSeconds"], message: "must align to an integer control step" });
   if (!aligned(task.recoveryTarget.holdSeconds)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["recoveryTarget", "holdSeconds"], message: "must align to an integer control step" });
+  if (task.recoveryTarget.measurementWindowSeconds !== undefined && !aligned(task.recoveryTarget.measurementWindowSeconds)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["recoveryTarget", "measurementWindowSeconds"], message: "must align to an integer control step" });
+  }
   if (task.recoveryRelapse) {
     if (!aligned(task.recoveryRelapse.holdSeconds)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["recoveryRelapse", "holdSeconds"], message: "must align to an integer control step" });
     if (task.recoveryRelapse.minimumBaseHeightM > task.recoveryTarget.minimumBaseHeightM) {
@@ -697,6 +920,22 @@ const planarDirectionSchema = z.tuple([z.number().finite(), z.number().finite()]
   if (Math.hypot(...direction) <= 1e-9) context.addIssue({ code: z.ZodIssueCode.custom, message: "external push direction must be nonzero" });
 });
 
+const externalPushTriggerSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("time"),
+    timeSeconds: z.number().finite().nonnegative(),
+  }).strict(),
+  z.object({
+    kind: z.literal("measured-support"),
+    notBeforeSeconds: z.number().finite().nonnegative(),
+    timeoutSeconds: z.number().finite().positive(),
+    minimumSupportingFeet: z.number().int().positive().max(16),
+    contactForceThresholdNewton: z.number().finite().positive(),
+    minimumTotalForceNewton: z.number().finite().positive(),
+    minimumDwellSeconds: z.number().finite().positive(),
+  }).strict(),
+]);
+
 export const scenarioSchema = z.union([
   z.object({
   version: z.literal(1), ...scenarioBase,
@@ -708,6 +947,15 @@ export const scenarioSchema = z.union([
       timeSeconds: z.number().nonnegative(),
       durationSeconds: z.number().positive(),
       forceNewton: z.number().positive(),
+      directionXY: planarDirectionSchema,
+    }).strict().nullable(),
+  }).strict(),
+  z.object({
+    version: z.literal(3), ...scenarioBase,
+    externalPush: z.object({
+      trigger: externalPushTriggerSchema,
+      durationSeconds: z.number().finite().positive(),
+      forceNewton: z.number().finite().positive(),
       directionXY: planarDirectionSchema,
     }).strict().nullable(),
   }).strict(),
@@ -748,10 +996,69 @@ export const domainProfileSchema = z.object({
   }
 });
 
+export const objectiveGateIds = [
+  "survival",
+  "forward-progress",
+  "signed-forward-progress",
+  "commanded-planar-progress",
+  "commanded-yaw-progress",
+  "commanded-planar-efficiency",
+  "commanded-planar-cross-track",
+  "locomotion-peak-speed",
+  "locomotion-acceleration-count",
+  "locomotion-deceleration-count",
+  "locomotion-acceleration-gain",
+  "locomotion-deceleration-reduction",
+  "running-airborne-phase-count",
+  "running-airborne-duration",
+  "stop-planar-drift",
+  "stop-yaw-drift",
+  "backward-displacement",
+  "backward-pitch",
+  "pitch-angle",
+  "pitch-rate",
+  "body-tilt",
+  "lateral-drift",
+  "planar-excursion",
+  "planar-velocity-tracking",
+  "yaw-rate-tracking",
+  "transition-terminal-planar",
+  "transition-terminal-yaw",
+  "planar-settling-time",
+  "planar-braking-settling-time",
+  "yaw-settling-time",
+  "planar-overshoot",
+  "yaw-overshoot",
+  "unsettled-planar",
+  "unsettled-yaw",
+  "joint-jerk",
+  "body-angular-jerk",
+  "action-slew",
+  "actuator-saturation",
+  "foot-slip",
+  "foot-impact",
+  "foot-contact-force",
+  "self-righting",
+  "stable-stand-time",
+  "stable-standing-dwell",
+  "recovery-relapse",
+  "final-body-tilt",
+  "final-base-height",
+  "joint-limit-margin",
+  "self-collision-margin",
+  "peak-actuator",
+  "disallowed-collision",
+  "mission-completion",
+  "mission-phase-timeouts",
+  "score-regression",
+] as const;
+
+export const objectiveGateIdSchema = z.enum(objectiveGateIds);
+
 export const objectiveSchema = z.object({
   version: z.literal(1), id: idSchema, name: z.string().min(1),
   weights: z.object({
-    survival: z.number(), velocityTracking: z.number(), forwardProgress: z.number().default(0), upright: z.number(), lateralDrift: z.number().default(0), planarExcursion: z.number().default(0),
+    survival: z.number(), velocityTracking: z.number(), forwardProgress: z.number().default(0), upright: z.number(), peakTilt: z.number().default(0), lateralDrift: z.number().default(0), planarExcursion: z.number().default(0),
     transitionTracking: z.number().default(0), energy: z.number(), smoothness: z.number(), componentMass: z.number(), sensorChannels: z.number(), trainingSteps: z.number(),
     jointJerk: z.number().default(0), bodyAngularJerk: z.number().default(0), actionSlew: z.number().default(0),
     actuatorSaturation: z.number().default(0), footSlip: z.number().default(0), footImpact: z.number().default(0),
@@ -761,9 +1068,27 @@ export const objectiveSchema = z.object({
     planarToleranceMps: z.number().finite().nonnegative(), yawRateToleranceRadPerSec: z.number().finite().nonnegative(),
     averagingSeconds: z.number().finite().positive().default(0.2), holdSeconds: z.number().finite().positive(),
   }).strict().default({ planarToleranceMps: 0.12, yawRateToleranceRadPerSec: 0.25, averagingSeconds: 0.2, holdSeconds: 0.2 }),
+  selection: z.object({
+    protectedGates: z.array(objectiveGateIdSchema).min(1)
+      .refine((ids) => new Set(ids).size === ids.length, "protected gate ids must be unique"),
+    maximumProtectedSeverityRegression: z.number().finite().nonnegative().default(0),
+  }).strict().optional(),
   gates: z.object({
     minimumSurvivalRate: z.number().min(0).max(1), minimumForwardProgress: z.number().min(0).max(1).default(0),
     minimumSignedForwardProgress: z.number().finite().default(-1_000_000), maximumBackwardDisplacement: z.number().nonnegative().default(1_000_000),
+    minimumCommandedPlanarProgress: z.number().finite().default(-1_000_000),
+    minimumCommandedYawProgress: z.number().finite().default(-1_000_000),
+    minimumCommandedPlanarPathEfficiency: z.number().min(0).max(1).default(0),
+    maximumCommandedPlanarCrossTrackM: z.number().nonnegative().default(1_000_000),
+    minimumLocomotionPeakSpeedMps: z.number().nonnegative().optional(),
+    minimumAccelerationTransitionCount: z.number().int().nonnegative().optional(),
+    minimumDecelerationTransitionCount: z.number().int().nonnegative().optional(),
+    minimumAccelerationTerminalDirectedSpeedGainMps: z.number().finite().optional(),
+    minimumDecelerationTerminalDirectedSpeedReductionMps: z.number().finite().optional(),
+    minimumRunningAirbornePhaseCount: z.number().int().nonnegative().optional(),
+    minimumRunningAirborneDurationSeconds: z.number().positive().optional(),
+    maximumStopPlanarDriftM: z.number().nonnegative().default(1_000_000),
+    maximumStopYawDriftRad: z.number().nonnegative().default(1_000_000),
     maximumBackwardPitchRad: z.number().nonnegative().default(1_000_000), maximumAbsolutePitchRad: z.number().nonnegative().default(1_000_000), maximumAbsolutePitchRateRadPerSec: z.number().nonnegative().default(1_000_000), maximumBodyTiltRad: z.number().nonnegative().default(1_000_000),
     maximumLateralDrift: z.number().nonnegative().default(1_000_000), maximumPlanarDisplacementM: z.number().nonnegative().default(1_000_000), maximumPlanarVelocityTrackingError: z.number().nonnegative().default(1_000_000),
     maximumYawRateTrackingError: z.number().nonnegative().default(1_000_000),
@@ -774,7 +1099,9 @@ export const objectiveSchema = z.object({
     maximumUnsettledPlanarTransitions: z.number().int().nonnegative().default(1_000_000), maximumUnsettledYawRateTransitions: z.number().int().nonnegative().default(1_000_000),
     maximumMeanJointJerkRadPerSec3: z.number().nonnegative().default(1_000_000), maximumMeanBodyAngularJerkRadPerSec3: z.number().nonnegative().default(1_000_000),
     maximumMeanActionSlewRatePerSec: z.number().nonnegative().default(1_000_000), maximumActuatorSaturationRate: z.number().min(0).max(1).default(1),
-    maximumMeanFootSlipSpeedMps: z.number().nonnegative().default(1_000_000), maximumPeakFootContactImpactNPerSec: z.number().nonnegative().default(1_000_000),
+    maximumMeanFootSlipSpeedMps: z.number().nonnegative().default(1_000_000),
+    maximumPeakFootContactImpactNPerSec: z.number().nonnegative().default(1_000_000),
+    maximumPeakFootContactForceNewton: z.number().nonnegative().default(1_000_000),
     minimumSelfRightingSuccess: z.number().min(0).max(1).default(0),
     maximumTimeToStableStandSeconds: z.number().nonnegative().default(1_000_000),
     minimumStableStandingDwellSeconds: z.number().nonnegative().default(0),
@@ -782,6 +1109,7 @@ export const objectiveSchema = z.object({
     maximumFinalBodyTiltRad: z.number().nonnegative().default(Math.PI),
     minimumFinalBaseHeightM: z.number().nonnegative().default(0),
     minimumJointLimitMarginRad: z.number().finite().default(-1_000_000),
+    minimumSelfCollisionMarginM: z.number().finite().default(-1_000_000),
     maximumPeakActuator: z.number().nonnegative().default(1_000_000),
     maximumDisallowedCollisionSteps: z.number().int().nonnegative().default(1_000_000),
     minimumMissionCompletion: z.number().min(0).max(1).default(0),
@@ -790,7 +1118,20 @@ export const objectiveSchema = z.object({
   }).strict(),
 }).strict();
 
-const benchmarkCaseSchema = z.object({ id: idSchema, task: idSchema, scenario: idSchema, seed: z.number().int(), weight: z.number().positive(), gating: z.boolean().default(true) }).strict();
+const benchmarkCaseSchema = z.object({
+  id: idSchema,
+  task: idSchema,
+  scenario: idSchema,
+  seed: z.number().int(),
+  weight: z.number().positive(),
+  gating: z.boolean().default(true),
+  requiredCapabilities: z.array(idSchema).min(1)
+    .refine(
+      (capabilities) => new Set(capabilities).size === capabilities.length,
+      "case required capabilities must be unique",
+    )
+    .optional(),
+}).strict();
 const benchmarkBase = {
   id: idSchema, name: z.string().min(1), objective: idSchema,
   baseline: z.object({ assembly: idSchema, controller: idSchema }).strict(),
@@ -849,6 +1190,8 @@ const trainingOptimizationFields = {
   }).strict().optional(),
   warmStart: z.object({
     policy: idSchema,
+    checkpointSteps: z.number().int().nonnegative().optional(),
+    priorController: z.literal("frozen-policy").optional(),
     normalizer: z.literal("frozen"),
     trustRegion: z.object({
       kind: z.literal("reverse-kl-to-frozen-policy"),
@@ -865,11 +1208,27 @@ const trainingOptimizationFields = {
   qualityReward: z.object({
     jointAcceleration: z.number().nonnegative(), bodyAngularAcceleration: z.number().nonnegative(), actionSlew: z.number().nonnegative(),
     actuatorSaturation: z.number().nonnegative(), footSlip: z.number().nonnegative(), footImpact: z.number().nonnegative(),
+    jointJerk: z.number().nonnegative().optional(),
+    bodyAngularJerk: z.number().nonnegative().optional(),
+    selfCollisionClearance: z.object({
+      weight: z.number().finite().min(0).max(100),
+      minimumMarginM: z.number().finite().positive().max(1),
+      penetrationWeight: z.number().finite().min(0).max(100).optional(),
+    }).strict().optional(),
   }).strict().optional(),
   missionReward: z.object({
     commandProgress: z.number().finite().min(0).max(20),
     velocityTracking: z.number().finite().min(0).max(20),
+    decelerationTracking: z.number().finite().min(0).max(20).optional(),
+    transitionTracking: z.number().finite().min(0).max(500).optional(),
+    yawTracking: z.number().finite().min(0).max(20).optional(),
+    crossTrackPenalty: z.number().finite().min(0).max(20).optional(),
+    bodyTiltPenalty: z.number().finite().min(0).max(20).optional(),
     stopStability: z.number().finite().min(0).max(20),
+    airborneRunning: z.object({
+      weight: z.number().finite().min(0).max(200),
+      minimumCommandSpeedMps: z.number().finite().positive().max(5),
+    }).strict().optional(),
     recoverySuccess: z.number().finite().min(0).max(500).optional(),
     recoveryRelapsePenalty: z.number().finite().min(0).max(500).optional(),
     phaseTimeoutPenalty: z.number().finite().min(0).max(500).optional(),
@@ -880,18 +1239,36 @@ const trainingOptimizationFields = {
     height: z.number().finite().min(0).max(20),
     stillness: z.number().finite().min(0).max(20),
     support: z.number().finite().min(0).max(20),
+    allowedProgramModes: z.array(
+      z.enum(["locomotion", "recovery", "stand"]),
+    ).min(1).max(3).refine(
+      (modes) => new Set(modes).size === modes.length,
+      "allowed Program modes must be unique",
+    ).optional(),
     tiltEscape: z.number().finite().min(0).max(20).optional(),
-    taskTargetProgress: z.number().finite().min(0).max(20).optional(),
+    taskTargetProgress: z.number().finite().min(0).max(200).optional(),
     taskTargetEntry: z.number().finite().min(0).max(500).optional(),
     stillnessMaximumTiltRad: z.number().finite().min(0).max(Math.PI).optional(),
   }).strict().optional(),
 };
 
-const deterministicCheckpointSchema = z.object({
-  scope: z.literal("complete-mission"),
+const deterministicCheckpointFields = {
   everySteps: z.number().int().positive(),
   minimumSteps: z.number().int().nonnegative().optional(),
   includeInitialProgramPolicy: z.literal(true).optional(),
+  includeWarmStartPolicyBaseline: z.literal(true).optional(),
+  actorExecution: policyActorExecutionSchema.optional(),
+};
+
+const deterministicMissionCheckpointSchema = z.object({
+  scope: z.literal("complete-mission"),
+  ...deterministicCheckpointFields,
+}).strict();
+
+const deterministicCurriculumCheckpointSchema = z.object({
+  scope: z.literal("curriculum-suite"),
+  ...deterministicCheckpointFields,
+  probesPerScenario: z.number().int().min(1).max(4).optional(),
 }).strict();
 
 function validateTrainingOptimization(
@@ -902,6 +1279,7 @@ function validateTrainingOptimization(
     warmStart?: unknown;
     deterministicCheckpoint?: {
       includeInitialProgramPolicy?: true | undefined;
+      includeWarmStartPolicyBaseline?: true | undefined;
     } | undefined;
   },
   context: z.RefinementCtx,
@@ -933,6 +1311,26 @@ function validateTrainingOptimization(
       message: "Program Reference cannot be combined with warm-start Policy weights",
     });
   }
+  if (
+    training.deterministicCheckpoint?.includeWarmStartPolicyBaseline
+    && !training.warmStart
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["deterministicCheckpoint", "includeWarmStartPolicyBaseline"],
+      message: "Warm-start checkpoint baseline requires warm-start Policy weights",
+    });
+  }
+  if (
+    training.deterministicCheckpoint?.includeWarmStartPolicyBaseline
+    && training.deterministicCheckpoint?.includeInitialProgramPolicy
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["deterministicCheckpoint"],
+      message: "Program step-zero and warm-start baselines are mutually exclusive",
+    });
+  }
 }
 
 export const trainingSchema = z.union([
@@ -943,15 +1341,22 @@ export const trainingSchema = z.union([
   }).strict().superRefine(validateTrainingOptimization),
   z.object({
     version: z.literal(2), ...trainingOptimizationFields,
+    curriculumKind: z.enum([
+      "mixed-skill-mission",
+      "bounded-skills",
+    ]).default("mixed-skill-mission"),
     curriculumSampling: z.enum(["episode-probability", "step-share"]).optional(),
     curriculum: z.array(z.object({
       id: idSchema,
       role: z.enum(["skill", "mission"]),
       task: idSchema,
       scenarios: z.array(idSchema).min(1),
-      weight: z.number().positive(),
+      weight: z.number().nonnegative(),
+      episodeStartPhase: idSchema.optional(),
+      episodeEndPhase: idSchema.optional(),
     }).strict()).min(2).max(16),
     promotionBenchmark: idSchema,
+    deterministicCheckpoint: deterministicCurriculumCheckpointSchema.optional(),
   }).strict().superRefine((training, context) => {
     validateTrainingOptimization(training, context);
     if (new Set(training.curriculum.map((item) => item.id)).size !== training.curriculum.length) {
@@ -960,14 +1365,70 @@ export const trainingSchema = z.union([
     if (!training.curriculum.some((item) => item.role === "skill")) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["curriculum"], message: "curriculum requires at least one Skill entry" });
     }
-    if (!training.curriculum.some((item) => item.role === "mission")) {
+    if (!training.curriculum.some(
+      (item) => item.role === "skill" && item.weight > 0
+    )) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["curriculum"],
+        message: "curriculum requires at least one positive-weight Skill rollout entry",
+      });
+    }
+    if (
+      training.curriculum.some((item) => item.weight === 0)
+      && !training.deterministicCheckpoint
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["deterministicCheckpoint"],
+        message: "zero-weight curriculum entries require deterministic checkpoint evaluation",
+      });
+    }
+    if (
+      training.curriculumKind === "mixed-skill-mission"
+      && !training.curriculum.some((item) => item.role === "mission")
+    ) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["curriculum"], message: "curriculum requires at least one Mission entry" });
+    }
+    if (
+      training.curriculumKind === "bounded-skills"
+      && training.curriculum.some((item) => item.role === "mission")
+    ) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["curriculum"], message: "bounded-skills curriculum may contain only Skill entries" });
+    }
+    training.curriculum.forEach((item, index) => {
+      if (
+        (item.episodeStartPhase || item.episodeEndPhase)
+        && item.role !== "skill"
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["curriculum", index],
+          message: "bounded rollout phases are allowed only for Skill entries",
+        });
+      }
+    });
+    if (
+      training.curriculum.some((item) => item.episodeStartPhase)
+      && !training.priorController
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["priorController"],
+        message: "event-centered rollout starts require a Program prior for causal warmup",
+      });
+    }
+    if (training.deterministicCheckpoint?.everySteps && training.deterministicCheckpoint.everySteps > training.totalSteps) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["deterministicCheckpoint", "everySteps"], message: "checkpoint interval must not exceed totalSteps" });
+    }
+    if ((training.deterministicCheckpoint?.minimumSteps ?? 0) > training.totalSteps) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["deterministicCheckpoint", "minimumSteps"], message: "checkpoint minimum must not exceed totalSteps" });
     }
   }),
   z.object({
     version: z.literal(3), ...trainingOptimizationFields,
     progressionSampling: z.enum(["sequential", "interleaved-step-share"]).optional(),
-    deterministicCheckpoint: deterministicCheckpointSchema.optional(),
+    deterministicCheckpoint: deterministicMissionCheckpointSchema.optional(),
     mission: z.object({
       task: idSchema,
       scenarios: z.array(idSchema).min(1),
@@ -1261,6 +1722,16 @@ export const researchLabSchema = z.object({
   program: relativeFileSchema,
   benchmark: idSchema,
   regressions: z.array(idSchema).default([]),
+  screening: z.object({
+    cases: z.array(idSchema).min(1).refine(
+      (cases) => new Set(cases).size === cases.length,
+      "screening cases must be unique",
+    ),
+    policy: z.enum([
+      "reject-on-gate-regression",
+      "reject-on-gate-regression-or-protected-failure",
+    ]),
+  }).strict().optional(),
   execution: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("controller"), assembly: idSchema, controller: idSchema }).strict(),
     z.object({ kind: z.literal("policy"), training: idSchema, controller: idSchema, referenceController: idSchema.optional(), seed: z.number().int() }).strict(),
@@ -1424,6 +1895,7 @@ export const developmentWorkOrderSchema = z.object({
   status: z.enum([
     "READY",
     "PARTIALLY_ROUTED",
+    "REGRESSION_COVERAGE_REQUIRED",
     "CAPABILITY_INCEPTION_REQUIRED",
     "NO_ELIGIBLE_LANES",
     "HUMAN_REVIEW_REQUIRED",
@@ -1447,6 +1919,20 @@ export const developmentWorkOrderSchema = z.object({
     primaryBenchmark: idSchema,
     blockerCases: z.array(idSchema).min(1),
     regressions: z.array(idSchema),
+    regressionCoverage: z.object({
+      required: z.array(idSchema),
+      declared: z.array(idSchema),
+      missing: z.array(idSchema),
+      complete: z.boolean(),
+    }).strict(),
+    screening: z.object({
+      cases: z.array(idSchema).min(1),
+      policy: z.enum([
+        "reject-on-gate-regression",
+        "reject-on-gate-regression-or-protected-failure",
+      ]),
+      promotionAuthority: z.literal(false),
+    }).strict().optional(),
     subject: z.object({ assembly: idSchema, controller: idSchema, training: idSchema.optional(), candidate: idSchema.optional() }).strict(),
     baseline: z.object({
       mode: z.enum(["policy-head", "reference-controller-retrain"]),
@@ -1485,19 +1971,40 @@ export const developmentWorkOrderSchema = z.object({
       revision: idSchema.optional(),
     }).strict()),
     regressionBenchmarks: z.array(idSchema),
-    requiredArtifacts: z.tuple([
-      z.literal("plan"),
-      z.literal("task"),
-      z.literal("scenarios"),
-      z.literal("objective"),
-      z.literal("benchmark"),
-      z.literal("readable-controller"),
+    requiredArtifacts: z.array(z.enum([
+      "plan",
+      "task",
+      "scenarios",
+      "objective",
+      "benchmark",
+      "design-study",
+      "readable-controller",
+    ])).min(1),
+    developmentEmphasis: z.enum([
+      "design-heavy",
+      "balanced",
+      "behavior-heavy",
+      "design-reassessment",
     ]),
-    developmentEmphasis: z.enum(["design-heavy", "behavior-heavy"]),
+    rationale: z.string().min(1),
+    switchCondition: z.string().min(1),
+    experimentSeries: z.object({
+      id: z.string().regex(/^design-series-[a-f0-9]{16}$/),
+      hash: sha256Schema,
+      definition: idSchema,
+      stage: idSchema,
+      study: idSchema,
+      candidate: idSchema,
+      retainedProbe: z.string().regex(/^design-probe-[a-f0-9]{16}$/),
+      exhaustedInterventionClasses: z.array(idSchema).min(1),
+      sourceClosureComplete: z.boolean(),
+      route: designExperimentSeriesRouteSchema,
+    }).strict().nullable().default(null),
     authorityBoundary: z.object({
       mechanismFirst: z.literal(true),
       trainingAuthorized: z.literal(false),
       benchmarkLockRequired: z.literal(true),
+      designFeasibilityRequired: z.boolean(),
       capabilityClaim: z.literal("new-applicable-evidence-required"),
     }).strict(),
     reviewArgv: z.array(z.string()).min(1),
@@ -1609,8 +2116,14 @@ const researchJudgeDecisionSchema = z.object({
   candidateViolationSeverity: z.number().finite().nonnegative(),
   feasibilityImproved: z.boolean(),
   severityImproved: z.boolean(),
+  protectedGateImproved: z.boolean().optional(),
+  previousProtectedViolationCount: z.number().int().nonnegative().optional(),
+  candidateProtectedViolationCount: z.number().int().nonnegative().optional(),
+  previousProtectedViolationSeverity: z.number().finite().nonnegative().optional(),
+  candidateProtectedViolationSeverity: z.number().finite().nonnegative().optional(),
   scoreImproved: z.boolean(),
   selectionReason: z.enum([
+    "protected-gate-improvement",
     "fewer-gate-violations",
     "lower-gate-violation-severity",
     "score-improvement-within-feasibility-tier",
@@ -1685,6 +2198,7 @@ export const researchReviewSchema = z.object({
 
 export type ControllerDefinition = z.output<typeof controllerSchema>;
 export type DesignStudyDefinition = z.output<typeof designStudySchema>;
+export type DesignExperimentSeriesDefinition = z.output<typeof designExperimentSeriesSchema>;
 export type AuthorityProfileDefinition = z.output<typeof authorityProfileSchema>;
 export type DevelopmentCharter = z.output<typeof developmentCharterSchema>;
 export type ProjectInceptionStudy = z.output<typeof projectInceptionStudySchema>;
@@ -1692,6 +2206,7 @@ export type TaskDefinition = z.output<typeof taskSchema>;
 export type ScenarioDefinition = z.output<typeof scenarioSchema>;
 export type DomainProfileDefinition = z.output<typeof domainProfileSchema>;
 export type ObjectiveDefinition = z.output<typeof objectiveSchema>;
+export type ObjectiveGateId = z.output<typeof objectiveGateIdSchema>;
 export type BenchmarkDefinition = z.output<typeof benchmarkSchema>;
 export type TrainerDefinition = z.output<typeof trainerSchema>;
 export type TrainingDefinition = z.output<typeof trainingSchema>;

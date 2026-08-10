@@ -2,15 +2,15 @@
   "version": 1,
   "id": "embodiment-first-recovery",
   "name": "Embodiment-first recovery family",
-  "question": "Before spending more controller or RL budget, which inherited quadruped embodiment provides full authored home support and at least two collision-free foot contact opportunities from every frozen resting orientation?",
+  "question": "Can the exact Solo12 plant create and retain a safe four-pose recovery mechanism, and which minimal support geometry or torso articulation changes that mechanism before Controller or RL spending?",
   "samples": 2048,
   "candidates": [
     {
-      "id": "rigid-reference",
-      "assembly": "self-righting-rigid-3dof",
+      "id": "solo12-rigid-reference",
+      "assembly": "solo12-informed",
       "role": "baseline",
-      "hypothesis": "The rigid twelve-actuator body already has enough leg workspace for a controller to establish a two-foot recovery brace in every resting orientation.",
-      "falsifiedIf": "The authored home has fewer than four feet within tolerance, or any frozen resting orientation has fewer than two collision-free foot contact opportunities.",
+      "hypothesis": "The source-grounded rigid Solo12 can convert its twelve torque-limited leg joints into a collision-free recovery transition from every frozen fall.",
+      "falsifiedIf": "Any frozen resting pose lacks two collision-free foot contact opportunities or the readable dynamic probe cannot create and retain safe four-foot support.",
       "expectations": {
         "homeSupportMinimumContacts": 4,
         "restingPoseMinimumContacts": {
@@ -19,14 +19,34 @@
           "fallen-front": 2,
           "fallen-back": 2
         }
+      },
+      "dynamicProbe": {
+        "controller": "solo12-recovery-probe",
+        "task": "solo12-self-right",
+        "objective": "solo12-self-righting-feasibility",
+        "seed": 1500,
+        "scenarios": [
+          "solo12-fallen-left",
+          "solo12-fallen-right",
+          "solo12-fallen-front",
+          "solo12-fallen-back"
+        ],
+        "expectations": {
+          "minimumSuccessfulScenarios": 4,
+          "minimumSelfRightingSuccess": 1,
+          "maximumDisallowedCollisionSteps": 0,
+          "minimumJointLimitMarginRad": 0.08,
+          "minimumFourFootSupportDwellSeconds": 0.05
+        },
+        "switchBackIf": "Any direction fails to create a safe transition into stable four-foot support under the sourced 2.5 Nm actuator limit."
       }
     },
     {
-      "id": "waist-reference",
-      "assembly": "self-righting-waist-3dof",
+      "id": "solo12-passive-cage",
+      "assembly": "solo12-recovery-cage",
       "role": "candidate",
-      "hypothesis": "Split-torso waist articulation removes the rigid body's directional recovery-contact bottleneck without compromising nominal support.",
-      "falsifiedIf": "The authored home has fewer than four feet within tolerance, or waist articulation still leaves any frozen resting orientation below two collision-free foot contact opportunities.",
+      "hypothesis": "A lightweight passive perimeter cage prevents a flat dead-centre resting pose and gives the same twelve actuators an earlier ground-reaction lever without changing the qualified leg plant.",
+      "falsifiedIf": "The cage loses nominal support, introduces disallowed collision, or does not increase safe dynamic recovery coverage over the rigid Solo12 under identical probe inputs.",
       "expectations": {
         "homeSupportMinimumContacts": 4,
         "restingPoseMinimumContacts": {
@@ -35,14 +55,34 @@
           "fallen-front": 2,
           "fallen-back": 2
         }
+      },
+      "dynamicProbe": {
+        "controller": "solo12-recovery-probe",
+        "task": "solo12-self-right",
+        "objective": "solo12-self-righting-feasibility",
+        "seed": 1500,
+        "scenarios": [
+          "solo12-fallen-left",
+          "solo12-fallen-right",
+          "solo12-fallen-front",
+          "solo12-fallen-back"
+        ],
+        "expectations": {
+          "minimumSuccessfulScenarios": 4,
+          "minimumSelfRightingSuccess": 1,
+          "maximumDisallowedCollisionSteps": 0,
+          "minimumJointLimitMarginRad": 0.08,
+          "minimumFourFootSupportDwellSeconds": 0.05
+        },
+        "switchBackIf": "The passive cage does not increase safe recovery coverage under the exact same readable target sequence and 2.5 Nm actuator limit."
       }
     },
     {
-      "id": "extended-rigid",
-      "assembly": "resilient-command-conditioned-history-3dof",
+      "id": "solo12-gravity-rocker",
+      "assembly": "solo12-recovery-rocker",
       "role": "candidate",
-      "hypothesis": "Extended hip travel on the rigid torso creates a collision-free two-foot brace in every recovery direction.",
-      "falsifiedIf": "The authored home has fewer than four feet within tolerance, or the extended rigid workspace still needs self-collision to reach two feet in any frozen resting orientation.",
+      "hypothesis": "Two orthogonal rounded rocker families with curvature centres above the robot centre of mass eliminate the square cage's stable side face and convert gravity into a passive feet-down restoring moment.",
+      "falsifiedIf": "The rocker loses nominal support, introduces disallowed collision, or fails to create a safer and more upright dynamic witness than both the rigid and square-cage candidates under identical probe inputs.",
       "expectations": {
         "homeSupportMinimumContacts": 4,
         "restingPoseMinimumContacts": {
@@ -51,14 +91,34 @@
           "fallen-front": 2,
           "fallen-back": 2
         }
+      },
+      "dynamicProbe": {
+        "controller": "solo12-recovery-probe",
+        "task": "solo12-self-right",
+        "objective": "solo12-self-righting-feasibility",
+        "seed": 1500,
+        "scenarios": [
+          "solo12-fallen-left",
+          "solo12-fallen-right",
+          "solo12-fallen-front",
+          "solo12-fallen-back"
+        ],
+        "expectations": {
+          "minimumSuccessfulScenarios": 4,
+          "minimumSelfRightingSuccess": 1,
+          "maximumDisallowedCollisionSteps": 0,
+          "minimumJointLimitMarginRad": 0.08,
+          "minimumFourFootSupportDwellSeconds": 0.05
+        },
+        "switchBackIf": "The rounded shell does not produce a safe restoring trajectory in every direction under the same readable probe and sourced actuator limit."
       }
     },
     {
-      "id": "contact-seeking-waist",
-      "assembly": "resilient-command-conditioned-waist-3dof",
+      "id": "solo12-gravity-rocker-skids",
+      "assembly": "solo12-recovery-rocker-skids",
       "role": "candidate",
-      "hypothesis": "The contact-seeking waist plus expanded lateral workspace supplies a two-foot brace from every required resting orientation while preserving four-foot nominal support.",
-      "falsifiedIf": "The authored home has fewer than four feet within tolerance, or any frozen resting orientation remains below two collision-free foot contact opportunities.",
+      "hypothesis": "Two compact side landing pads outside the leg sweep add a temporary third body contact only near the side-recovery hand-off, giving the feet time to retain a support polygon without touching the ground in ordinary standing.",
+      "falsifiedIf": "The pads collide with the leg workspace, touch during nominal standing, remove the existing sagittal recoveries, or fail to increase retained side support beyond the open rocker under the same readable probe.",
       "expectations": {
         "homeSupportMinimumContacts": 4,
         "restingPoseMinimumContacts": {
@@ -67,6 +127,98 @@
           "fallen-front": 2,
           "fallen-back": 2
         }
+      },
+      "dynamicProbe": {
+        "controller": "solo12-recovery-probe",
+        "task": "solo12-self-right",
+        "objective": "solo12-self-righting-feasibility",
+        "seed": 1500,
+        "scenarios": [
+          "solo12-fallen-left",
+          "solo12-fallen-right",
+          "solo12-fallen-front",
+          "solo12-fallen-back"
+        ],
+        "expectations": {
+          "minimumSuccessfulScenarios": 4,
+          "minimumSelfRightingSuccess": 1,
+          "maximumDisallowedCollisionSteps": 0,
+          "minimumJointLimitMarginRad": 0.08,
+          "minimumFourFootSupportDwellSeconds": 0.05
+        },
+        "switchBackIf": "The landing pads do not retain four-foot side support for 0.05 seconds without losing the rocker candidate's front/back recovery or introducing collision."
+      }
+    },
+    {
+      "id": "solo12-passive-roll-spine",
+      "assembly": "solo12-recovery-spine-roll",
+      "role": "candidate",
+      "hypothesis": "Splitting the sourced torso at one passive, spring-centred roll joint lets the rear feet retain a different support plane and lowers the side-rise energy barrier without adding an actuator or changing the twelve leg torque channels.",
+      "falsifiedIf": "The articulation introduces disallowed collision, loses the rocker candidate's front/back recovery, cannot preserve four-foot side support, or does not reduce final side tilt under the same readable leg targets and 2.5 Nm limit.",
+      "expectations": {
+        "homeSupportMinimumContacts": 4,
+        "restingPoseMinimumContacts": {
+          "fallen-left": 2,
+          "fallen-right": 2,
+          "fallen-front": 2,
+          "fallen-back": 2
+        }
+      },
+      "dynamicProbe": {
+        "controller": "solo12-spine-recovery-probe",
+        "task": "solo12-self-right",
+        "objective": "solo12-self-righting-feasibility",
+        "seed": 1500,
+        "scenarios": [
+          "solo12-fallen-left",
+          "solo12-fallen-right",
+          "solo12-fallen-front",
+          "solo12-fallen-back"
+        ],
+        "expectations": {
+          "minimumSuccessfulScenarios": 4,
+          "minimumSelfRightingSuccess": 1,
+          "maximumDisallowedCollisionSteps": 0,
+          "minimumJointLimitMarginRad": 0.08,
+          "minimumFourFootSupportDwellSeconds": 0.05
+        },
+        "switchBackIf": "The passive joint does not produce a safer or more upright side witness than the rigid rocker while preserving the same action authority."
+      }
+    },
+    {
+      "id": "solo12-active-roll-spine",
+      "assembly": "solo12-recovery-spine-active",
+      "role": "candidate",
+      "hypothesis": "After passive roll articulation proved dynamically inert, one bounded 1 Nm waist actuator can hold opposite front/rear torso roll and create the missing side-rise ground-reaction couple without increasing any of the twelve 2.5 Nm leg channels.",
+      "falsifiedIf": "The active joint introduces disallowed collision, loses either sagittal recovery, cannot preserve retained four-foot side support, or does not beat the 0.491 rad final side-tilt witness under the same readable leg targets.",
+      "expectations": {
+        "homeSupportMinimumContacts": 4,
+        "restingPoseMinimumContacts": {
+          "fallen-left": 2,
+          "fallen-right": 2,
+          "fallen-front": 2,
+          "fallen-back": 2
+        }
+      },
+      "dynamicProbe": {
+        "controller": "solo12-active-spine-recovery-probe",
+        "task": "solo12-self-right",
+        "objective": "solo12-self-righting-feasibility",
+        "seed": 1500,
+        "scenarios": [
+          "solo12-fallen-left",
+          "solo12-fallen-right",
+          "solo12-fallen-front",
+          "solo12-fallen-back"
+        ],
+        "expectations": {
+          "minimumSuccessfulScenarios": 4,
+          "minimumSelfRightingSuccess": 1,
+          "maximumDisallowedCollisionSteps": 0,
+          "minimumJointLimitMarginRad": 0.08,
+          "minimumFourFootSupportDwellSeconds": 0.05
+        },
+        "switchBackIf": "The 1 Nm active waist cannot improve the side-rise force path without losing the passive candidate's collision-safe four-pose mechanism."
       }
     }
   ],

@@ -3,7 +3,7 @@
   "id": "history-policy-host-deadline-trip",
   "name": "Frozen Policy host deadline fail-closed proof",
   "target": "history-policy-shadow-dry-run",
-  "bundle": "hardware-a3d896e1caaf0195",
+  "bundle": "hardware-34fecb30b5c0c1ba",
   "mode": "shadow",
   "episodes": [
     {

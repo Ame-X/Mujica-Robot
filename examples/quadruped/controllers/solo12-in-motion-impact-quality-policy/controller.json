@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "solo12-in-motion-impact-quality-policy",
+  "name": "Frozen Solo12 phase-gated impact quality policy",
+  "kind": "policy",
+  "policy": "solo12-in-motion-impact-quality-finetune-81d5638609b63377",
+  "deterministic": true,
+  "execution": {
+    "kind": "deterministic-actor-hold-v1",
+    "periodSteps": 20,
+    "phaseSteps": 0,
+    "hold": "zero-order-hold"
+  }
+}

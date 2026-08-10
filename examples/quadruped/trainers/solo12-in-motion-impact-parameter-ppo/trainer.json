@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-in-motion-impact-parameter-ppo",
+  "name": "Solo12 bounded in-motion impact-parameter PPO",
+  "kind": "ppo",
+  "entry": "trainer.py",
+  "model": "model.py"
+}

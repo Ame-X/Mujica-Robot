@@ -1,0 +1,59 @@
+{
+  "version": 2,
+  "id": "solo12-support-phase-impact-robustness",
+  "name": "Solo12 support-phase impact robustness during a continuous speed mission",
+  "kind": "mission-suite",
+  "resetPolicy": "between-cases",
+  "requiredCapabilities": [
+    "controlled-start",
+    "speed-conditioned-locomotion",
+    "acceleration",
+    "fast-trot",
+    "impact-tolerance",
+    "disturbance-recovery",
+    "in-motion-impact-rejection",
+    "mission-resumption",
+    "deceleration",
+    "controlled-stop"
+  ],
+  "objective": "solo12-robust-speed-mission",
+  "baseline": {
+    "assembly": "solo12-informed",
+    "controller": "solo12-command-crawl"
+  },
+  "compatibleAssemblies": ["solo12-informed"],
+  "cases": [
+    {
+      "id": "lateral-nominal-support-phase",
+      "task": "solo12-robust-speed-mission",
+      "scenario": "solo12-envelope-lateral-impact",
+      "seed": 4201,
+      "weight": 1,
+      "gating": true
+    },
+    {
+      "id": "loaded-backward-support-phase",
+      "task": "solo12-robust-speed-mission",
+      "scenario": "solo12-envelope-loaded-impact",
+      "seed": 4202,
+      "weight": 1,
+      "gating": true
+    },
+    {
+      "id": "slippery-tilted-support-phase",
+      "task": "solo12-robust-speed-mission",
+      "scenario": "solo12-envelope-slippery-impact",
+      "seed": 4203,
+      "weight": 1.5,
+      "gating": true
+    },
+    {
+      "id": "slippery-loaded-diagonal-gap",
+      "task": "solo12-robust-speed-mission",
+      "scenario": "solo12-envelope-slippery-impact",
+      "seed": 30004333,
+      "weight": 2,
+      "gating": true
+    }
+  ]
+}

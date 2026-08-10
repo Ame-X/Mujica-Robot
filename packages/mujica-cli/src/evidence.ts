@@ -15,6 +15,7 @@ import {
 import { success, type Artifact } from "./contract";
 import { verifyHardwareCaptureIntegrity } from "./hardware";
 import { verifyTwinAuditIntegrity } from "./twin";
+import { verifiedRunReplaySource } from "./run-artifact";
 
 const qualityKeys = [
   "meanJointJerkRadPerSec3",
@@ -23,6 +24,7 @@ const qualityKeys = [
   "actuatorSaturationRate",
   "meanFootSlipSpeedMps",
   "peakFootContactImpactNPerSec",
+  "peakFootContactForceNewton",
   "totalFootSlipDistanceM",
 ] as const;
 
@@ -58,7 +60,6 @@ async function runSide(projectRoot: string, runId: string, timeSeconds: number) 
   const rootStat = await lstat(root);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error(`Simulation Run '${runId}' is not a real artifact directory`);
   const manifestPath = join(root, "manifest.json");
-  const trajectoryPath = join(root, "trajectory.ndjson");
   const eventsPath = join(root, "events.ndjson");
   const metricsPath = join(root, "metrics.json");
   const scorePath = join(root, "score.json");
@@ -66,8 +67,9 @@ async function runSide(projectRoot: string, runId: string, timeSeconds: number) 
   if (manifest.id !== runId || manifest.completed !== true || typeof manifest.resultHash !== "string") {
     throw new Error(`Simulation Run '${runId}' is incomplete or has invalid identity`);
   }
+  const replaySource = await verifiedRunReplaySource(root, manifest);
   const [trajectory, events, metrics, score] = await Promise.all([
-    readNdjson(trajectoryPath),
+    readNdjson(replaySource.path),
     readNdjson(eventsPath),
     readFile(metricsPath, "utf8").then(JSON.parse),
     readFile(scorePath, "utf8").then(JSON.parse),
@@ -94,7 +96,12 @@ async function runSide(projectRoot: string, runId: string, timeSeconds: number) 
     score,
     artifactHashes: {
       manifest: sha256(await readFile(manifestPath)),
-      trajectory: sha256(await readFile(trajectoryPath)),
+      trajectory: replaySource.hash,
+      replay: replaySource.hash,
+      replaySource: replaySource.relativePath,
+      trajectoryEvidence: manifest.storage?.trajectoryEvidenceHash
+        ?? replaySource.controlRateEvidenceHash
+        ?? null,
       events: sha256(await readFile(eventsPath)),
       metrics: sha256(await readFile(metricsPath)),
       score: sha256(await readFile(scorePath)),

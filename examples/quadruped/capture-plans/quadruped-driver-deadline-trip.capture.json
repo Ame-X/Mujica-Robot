@@ -3,7 +3,7 @@
   "id": "quadruped-driver-deadline-trip",
   "name": "Driver-local expired Action fail-closed proof",
   "target": "spatial-dry-run",
-  "bundle": "hardware-88bc821d0f5f137a",
+  "bundle": "hardware-afebf03e7eb8fa3f",
   "mode": "actuate",
   "episodes": [
     {

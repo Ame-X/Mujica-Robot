@@ -2,7 +2,7 @@ import { access, lstat, readdir, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { compareAssemblies, compileAssembly } from "./compiler";
-import { authorityProfileSchema, benchmarkSchema, calibrationSchema, candidateSchema, controllerSchema, designStudySchema, developmentCharterSchema, domainProfileSchema, driverPackageSchema, hardwareCapturePlanSchema, hardwareTargetSchema, objectiveSchema, projectInceptionStudySchema, researchLabSchema, researchSchema, scenarioSchema, taskSchema, trainerSchema, trainingResearchSchema, trainingSchema, type AuthorityProfileDefinition, type BenchmarkDefinition, type CalibrationDefinition, type CandidateDefinition, type ControllerDefinition, type DesignStudyDefinition, type DevelopmentCharter, type DomainProfileDefinition, type DriverPackageDefinition, type HardwareCapturePlanDefinition, type HardwareTargetDefinition, type ObjectiveDefinition, type ProjectInceptionStudy, type ResearchDefinition, type ResearchLabDefinition, type ScenarioDefinition, type TaskDefinition, type TrainerDefinition, type TrainingDefinition, type TrainingResearchDefinition } from "./schemas";
+import { authorityProfileSchema, benchmarkSchema, calibrationSchema, candidateSchema, controllerSchema, designExperimentSeriesSchema, designStudySchema, developmentCharterSchema, domainProfileSchema, driverPackageSchema, hardwareCapturePlanSchema, hardwareTargetSchema, objectiveSchema, projectInceptionStudySchema, researchLabSchema, researchSchema, scenarioSchema, taskSchema, trainerSchema, trainingResearchSchema, trainingSchema, type AuthorityProfileDefinition, type BenchmarkDefinition, type CalibrationDefinition, type CandidateDefinition, type ControllerDefinition, type DesignExperimentSeriesDefinition, type DesignStudyDefinition, type DevelopmentCharter, type DomainProfileDefinition, type DriverPackageDefinition, type HardwareCapturePlanDefinition, type HardwareTargetDefinition, type ObjectiveDefinition, type ProjectInceptionStudy, type ResearchDefinition, type ResearchLabDefinition, type ScenarioDefinition, type TaskDefinition, type TrainerDefinition, type TrainingDefinition, type TrainingResearchDefinition } from "./schemas";
 import type { CompiledAssembly } from "./types";
 import { confined, hashDirectory, hashJson, readJson, sha256, stableJson } from "./utils";
 import { loadProject } from "./workspace";
@@ -65,6 +65,43 @@ export function assertTaskApplicable(task: TaskDefinition, assemblyId: string): 
     throw new Error(`Task '${task.id}' is not applicable to Assembly '${assemblyId}'; compatible Assemblies: ${task.compatibleAssemblies.join(", ")}`);
   }
 }
+export function assertCommandEvidenceDiscriminating(
+  objective: ObjectiveDefinition,
+  tasks: TaskDefinition[],
+  benchmarkId: string,
+): void {
+  const commands = tasks.flatMap((task) => {
+    if (task.version === 2 || task.version === 4) return [task.motionCommand];
+    if (task.version === 8) return task.missionPhases.map((phase) => phase.command);
+    return task.motionCommandSchedule.map((segment) => segment.command);
+  });
+  const planarMagnitudes = commands
+    .map((command) => Math.hypot(...command.linearVelocityMps))
+    .filter((magnitude) => magnitude > 1e-9);
+  const yawMagnitudes = commands
+    .map((command) => Math.abs(command.yawRateRadPerSec))
+    .filter((magnitude) => magnitude > 1e-9);
+  const minimumPlanar = Math.min(...planarMagnitudes);
+  const minimumYaw = Math.min(...yawMagnitudes);
+  if (
+    planarMagnitudes.length > 0
+    && objective.gates.minimumCommandedPlanarProgress > -1_000_000
+    && objective.transientMeasurement.planarToleranceMps >= minimumPlanar - 1e-12
+  ) {
+    throw new Error(
+      `Benchmark '${benchmarkId}' Objective '${objective.id}' planar transient tolerance ${objective.transientMeasurement.planarToleranceMps} is not smaller than its minimum non-zero command ${minimumPlanar}; zero motion could satisfy command tracking`,
+    );
+  }
+  if (
+    yawMagnitudes.length > 0
+    && objective.gates.minimumCommandedYawProgress > -1_000_000
+    && objective.transientMeasurement.yawRateToleranceRadPerSec >= minimumYaw - 1e-12
+  ) {
+    throw new Error(
+      `Benchmark '${benchmarkId}' Objective '${objective.id}' yaw transient tolerance ${objective.transientMeasurement.yawRateToleranceRadPerSec} is not smaller than its minimum non-zero command ${minimumYaw}; zero rotation could satisfy command tracking`,
+    );
+  }
+}
 export const loadScenario = async (projectDir: string, id: string): Promise<ScenarioDefinition> => await readJson(confined(resolve(projectDir), `scenarios/${id}.scenario.json`), scenarioSchema) as ScenarioDefinition;
 export const loadDomainProfile = async (projectDir: string, id: string): Promise<DomainProfileDefinition> => await readJson(confined(resolve(projectDir), `domain-profiles/${id}.domain.json`), domainProfileSchema) as DomainProfileDefinition;
 export const loadAuthorityProfile = async (projectDir: string, id: string): Promise<AuthorityProfileDefinition> => await readJson(confined(resolve(projectDir), `authority-profiles/${id}.authority.json`), authorityProfileSchema) as AuthorityProfileDefinition;
@@ -115,6 +152,7 @@ export const loadResearch = async (projectDir: string, id: string): Promise<Rese
 export const loadTrainingResearch = async (projectDir: string, id: string): Promise<TrainingResearchDefinition> => await readJson(confined(resolve(projectDir), `training-research/${id}.training-research.json`), trainingResearchSchema) as TrainingResearchDefinition;
 export const loadResearchLab = async (projectDir: string, id: string): Promise<ResearchLabDefinition> => await readJson(confined(resolve(projectDir), `research/${id}/research.json`), researchLabSchema) as ResearchLabDefinition;
 export const loadDesignStudy = async (projectDir: string, id: string): Promise<DesignStudyDefinition> => await readJson(confined(resolve(projectDir), `design-studies/${id}.design-study.json`), designStudySchema) as DesignStudyDefinition;
+export const loadDesignExperimentSeries = async (projectDir: string, id: string): Promise<DesignExperimentSeriesDefinition> => await readJson(confined(resolve(projectDir), `design-series/${id}.design-series.json`), designExperimentSeriesSchema) as DesignExperimentSeriesDefinition;
 export async function loadDriverPackage(projectDir: string, id: string): Promise<{ definition: DriverPackageDefinition; rootDir: string }> {
   const rootDir = confined(resolve(projectDir), `hardware-drivers/${id}`); const definition = await readJson(join(rootDir, "driver.json"), driverPackageSchema) as DriverPackageDefinition;
   if (definition.id !== id) throw new Error(`Driver Package id '${definition.id}' must match directory '${id}'`);
@@ -180,6 +218,12 @@ export async function listCalibrationIds(projectDir: string): Promise<string[]> 
 export async function listDesignStudyIds(projectDir: string): Promise<string[]> {
   const root = confined(resolve(projectDir), "design-studies");
   try { return await fileIds(root, ".design-study.json"); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+}
+
+export async function listDesignExperimentSeriesIds(projectDir: string): Promise<string[]> {
+  const root = confined(resolve(projectDir), "design-series");
+  try { return await fileIds(root, ".design-series.json"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
 }
 
@@ -331,6 +375,22 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
       }
     }
   }
+  const designExperimentSeriesIds = await listDesignExperimentSeriesIds(root);
+  for (const id of designExperimentSeriesIds) {
+    const series = await loadDesignExperimentSeries(root, id);
+    if (series.id !== id) throw new Error(`Design Experiment Series id '${series.id}' must match filename '${id}'`);
+    const stage = charter.capabilityStages.find((item) => item.id === series.stage);
+    if (!stage) throw new Error(`Design Experiment Series '${id}' stage '${series.stage}' does not exist in the Development Charter`);
+    const study = await loadDesignStudy(root, series.study);
+    const candidate = study.candidates.find((item) => item.id === series.candidate);
+    if (!candidate) throw new Error(`Design Experiment Series '${id}' candidate '${series.candidate}' does not exist in Study '${series.study}'`);
+    if (!candidate.dynamicProbe) throw new Error(`Design Experiment Series '${id}' candidate '${series.candidate}' has no dynamic Probe contract`);
+    for (const scenario of series.protectedMechanism.requiredScenarios) {
+      if (!candidate.dynamicProbe.scenarios.includes(scenario)) {
+        throw new Error(`Design Experiment Series '${id}' protected Scenario '${scenario}' is not in candidate '${series.candidate}'`);
+      }
+    }
+  }
   const trainingIds = await fileIds(join(root, "training"), ".training.json");
   for (const id of trainingIds) {
     const training = await loadTraining(root, id); const assembly = await compileAssembly(root, training.assembly); await loadTrainer(root, training.trainer);
@@ -338,10 +398,61 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
       await loadTask(root, training.task); for (const scenario of training.scenarios) await loadScenario(root, scenario);
     } else if (training.version === 2) {
       const promotionBenchmark = await loadBenchmark(root, training.promotionBenchmark);
-      if (promotionBenchmark.version !== 2) throw new Error(`Curriculum Training '${id}' promotionBenchmark must be a Mission Suite`);
+      if (
+        training.curriculumKind === "mixed-skill-mission"
+        && promotionBenchmark.version !== 2
+      ) {
+        throw new Error(
+          `Mixed-skill Mission Curriculum Training '${id}' promotionBenchmark must be a Mission Suite`,
+        );
+      }
       for (const entry of training.curriculum) {
         const task = await loadTask(root, entry.task);
-        if (entry.role === "mission" && task.version !== 7 && task.version !== 8) throw new Error(`Curriculum Training '${id}' Mission entry '${entry.id}' must use an integrated Mission Task`);
+        const integratedNoResetTask = (
+          task.version === 7
+          || task.version === 8
+          || (
+            task.version === 3
+            && task.motionCommandSchedule.length >= 3
+          )
+        );
+        if (entry.role === "mission" && !integratedNoResetTask) throw new Error(`Curriculum Training '${id}' Mission entry '${entry.id}' must use an integrated no-reset Task`);
+        if (entry.episodeStartPhase || entry.episodeEndPhase) {
+          if (task.version !== 8) {
+            throw new Error(
+              `Curriculum Training '${id}' event-centered Skill '${entry.id}' must use a causal Mission Task`,
+            );
+          }
+          const phaseIndices = new Map(
+            task.missionPhases.map((phase, index) => [phase.id, index]),
+          );
+          if (
+            entry.episodeStartPhase
+            && !phaseIndices.has(entry.episodeStartPhase)
+          ) {
+            throw new Error(
+              `Curriculum Training '${id}' event-centered Skill '${entry.id}' names unknown phase '${entry.episodeStartPhase}'`,
+            );
+          }
+          if (
+            entry.episodeEndPhase
+            && !phaseIndices.has(entry.episodeEndPhase)
+          ) {
+            throw new Error(
+              `Curriculum Training '${id}' bounded Skill '${entry.id}' names unknown end phase '${entry.episodeEndPhase}'`,
+            );
+          }
+          if (
+            entry.episodeStartPhase
+            && entry.episodeEndPhase
+            && phaseIndices.get(entry.episodeStartPhase)!
+              > phaseIndices.get(entry.episodeEndPhase)!
+          ) {
+            throw new Error(
+              `Curriculum Training '${id}' Skill '${entry.id}' starts after its end phase`,
+            );
+          }
+        }
         for (const scenario of entry.scenarios) await loadScenario(root, scenario);
       }
     } else {
@@ -370,20 +481,43 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
   }
   const benchmarkIds = await fileIds(join(root, "benchmarks"), ".benchmark.json");
   for (const id of benchmarkIds) {
-    const benchmark = await loadBenchmark(root, id); await loadObjective(root, benchmark.objective); const assembly = await compileAssembly(root, benchmark.baseline.assembly); const controller = await loadController(root, benchmark.baseline.controller); assertProgramControllerCompatible(controller.definition, assembly);
+    const benchmark = await loadBenchmark(root, id); const objective = await loadObjective(root, benchmark.objective); const assembly = await compileAssembly(root, benchmark.baseline.assembly); const controller = await loadController(root, benchmark.baseline.controller); assertProgramControllerCompatible(controller.definition, assembly);
     if (benchmark.compatibleAssemblies && !benchmark.compatibleAssemblies.includes(benchmark.baseline.assembly)) {
       throw new Error(`Benchmark '${benchmark.id}' compatibleAssemblies must include baseline Assembly '${benchmark.baseline.assembly}'`);
     }
     for (const compatibleAssembly of benchmark.compatibleAssemblies ?? []) await compileAssembly(root, compatibleAssembly);
     const missionCapabilities = new Set<string>();
+    let integratedNoResetCaseCount = 0;
+    const benchmarkTasks: TaskDefinition[] = [];
     for (const item of benchmark.cases) {
       const task = await loadTask(root, item.task); await loadScenario(root, item.scenario);
+      benchmarkTasks.push(task);
       if (benchmark.version === 2) {
-        if (task.version !== 7 && task.version !== 8) throw new Error(`Mission Suite '${benchmark.id}' case '${item.id}' must use an integrated Mission Task`);
-        for (const phase of task.missionPhases) for (const capability of phase.requiredCapabilities) missionCapabilities.add(capability);
+        for (const capability of item.requiredCapabilities ?? []) {
+          missionCapabilities.add(capability);
+        }
+        if (task.version === 7 || task.version === 8) {
+          integratedNoResetCaseCount++;
+          for (const phase of task.missionPhases) {
+            for (const capability of phase.requiredCapabilities) {
+              missionCapabilities.add(capability);
+            }
+          }
+        } else if (
+          task.version === 3
+          && task.motionCommandSchedule.length >= 3
+        ) {
+          integratedNoResetCaseCount++;
+        }
       }
     }
+    assertCommandEvidenceDiscriminating(objective, benchmarkTasks, benchmark.id);
     if (benchmark.version === 2) {
+      if (integratedNoResetCaseCount === 0) {
+        throw new Error(
+          `Mission Suite '${benchmark.id}' requires at least one integrated no-reset Task`,
+        );
+      }
       const missing = benchmark.requiredCapabilities.filter((capability) => !missionCapabilities.has(capability));
       if (missing.length) throw new Error(`Mission Suite '${benchmark.id}' does not witness required capabilities: ${missing.join(", ")}`);
     }
@@ -518,6 +652,16 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
     const expectedProgram = `research/${id}/program.md`; if (lab.program !== expectedProgram) throw new Error(`Research Lab '${id}' program must be '${expectedProgram}'`);
     await requireFile(confined(root, lab.program), `Research Lab '${id}' program`);
     const benchmark = await loadBenchmark(root, lab.benchmark);
+    if (lab.screening) {
+      if (lab.execution.kind === "development") {
+        throw new Error(`Research Lab '${id}' Development Candidate execution cannot use partial screening`);
+      }
+      for (const caseId of lab.screening.cases) {
+        const benchmarkCase = benchmark.cases.find((item) => item.id === caseId);
+        if (!benchmarkCase) throw new Error(`Research Lab '${id}' screening case '${caseId}' is not in Benchmark '${benchmark.id}'`);
+        if (benchmarkCase.gating === false) throw new Error(`Research Lab '${id}' screening case '${caseId}' is non-gating`);
+      }
+    }
     for (const regression of lab.regressions) {
       if (regression === lab.benchmark) throw new Error(`Research Lab '${id}' repeats its primary Benchmark as a regression`);
       await loadBenchmark(root, regression);
@@ -546,5 +690,5 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
     }
   }
   const defaultAssembly = await compileAssembly(root, project.manifest.defaults.assembly); const defaultController = await loadController(root, project.manifest.defaults.controller); assertProgramControllerCompatible(defaultController.definition, defaultAssembly); await loadTask(root, project.manifest.defaults.task); await loadScenario(root, project.manifest.defaults.scenario); await loadObjective(root, project.manifest.defaults.objective); await loadBenchmark(root, project.manifest.defaults.benchmark);
-  return { controllers: controllerIds.length, trainers: trainerIds.length, tasks: taskIds.length, scenarios: scenarioIds.length, domainProfiles: domainProfileIds.length, authorityProfiles: authorityProfileIds.length, calibrations: calibrationIds.length, capturePlans: capturePlanIds.length, objectives: objectiveIds.length, designStudies: designStudyIds.length, trainings: trainingIds.length, benchmarks: benchmarkIds.length, candidates: candidateIds.length, driverPackages: driverPackageIds.length, hardwareTargets: hardwareTargetIds.length, research: researchIds.length, trainingResearch: trainingResearchIds.length, researchLabs: researchLabIds.length };
+  return { controllers: controllerIds.length, trainers: trainerIds.length, tasks: taskIds.length, scenarios: scenarioIds.length, domainProfiles: domainProfileIds.length, authorityProfiles: authorityProfileIds.length, calibrations: calibrationIds.length, capturePlans: capturePlanIds.length, objectives: objectiveIds.length, designStudies: designStudyIds.length, designExperimentSeries: designExperimentSeriesIds.length, trainings: trainingIds.length, benchmarks: benchmarkIds.length, candidates: candidateIds.length, driverPackages: driverPackageIds.length, hardwareTargets: hardwareTargetIds.length, research: researchIds.length, trainingResearch: trainingResearchIds.length, researchLabs: researchLabIds.length };
 }

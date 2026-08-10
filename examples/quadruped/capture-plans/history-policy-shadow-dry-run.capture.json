@@ -3,7 +3,7 @@
   "id": "history-policy-shadow-dry-run",
   "name": "Frozen history Policy observe-only deployment",
   "target": "history-policy-shadow-dry-run",
-  "bundle": "hardware-a3d896e1caaf0195",
+  "bundle": "hardware-34fecb30b5c0c1ba",
   "mode": "shadow",
   "episodes": [
     {

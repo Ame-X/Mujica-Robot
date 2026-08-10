@@ -1,17 +1,24 @@
-import { appendFile, cp, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, cp, lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  assessProjectInception, assertProgramControllerCompatible, assertTaskApplicable, atomicDirectory, compareAssemblies, compileAssembly, confined, domainProfileSchema, hashDirectory, hashJson, listAssemblyIds, listCalibrationIds, listComponentIds, listControllerIds, loadAssembly, loadBenchmark, loadCalibration, loadCandidate, loadComponent,
-  listDesignStudyIds, listDomainProfileIds, listDriverPackageIds, listHardwareCapturePlanIds, loadController, loadDesignStudy, loadDevelopmentCharter, loadDomainProfile, loadDriverPackage, loadObjective, loadProject, loadResearch, loadScenario, loadTask, loadTrainer, loadTraining, loadTrainingResearch, programControllerInterfaceIssues, researchProposalSchema, sha256, stableJson, trainingSchema, validateProject, verifyCandidateChanges, writeJson,
-  type BenchmarkDefinition, type CalibrationDefinition, type CompiledAssembly, type ControllerDefinition, type DesignStudyDefinition, type ProjectContext, type ResearchDefinition, type ResearchProposal, type ResearchReview, type TrainingDefinition, type TrainingResearchDefinition,
+  assessProjectInception, assertProgramControllerCompatible, assertTaskApplicable, atomicDirectory, compareAssemblies, compileAssembly, confined, controllerSchema, domainProfileSchema, hashDirectory, hashJson, listAssemblyIds, listCalibrationIds, listComponentIds, listControllerIds, loadAssembly, loadBenchmark, loadCalibration, loadCandidate, loadComponent,
+  listDesignExperimentSeriesIds, listDesignStudyIds, listDomainProfileIds, listDriverPackageIds, listHardwareCapturePlanIds, loadController, loadDesignExperimentSeries, loadDesignStudy, loadDevelopmentCharter, loadDomainProfile, loadDriverPackage, loadObjective, loadProject, loadResearch, loadScenario, loadTask, loadTrainer, loadTraining, loadTrainingResearch, programControllerInterfaceIssues, researchProposalSchema, sha256, stableJson, trainingSchema, validateProject, verifyCandidateChanges, writeJson,
+  type BenchmarkDefinition, type CalibrationDefinition, type CompiledAssembly, type ControllerDefinition, type DesignExperimentSeriesDefinition, type DesignStudyDefinition, type ObjectiveGateId, type ProjectContext, type ResearchDefinition, type ResearchProposal, type ResearchReview, type TrainingDefinition, type TrainingResearchDefinition,
 } from "@mujica/core";
 import { validateProjectDefinitions } from "@mujica/core";
 import { success, type Artifact } from "./contract";
 import { verifyHardwareBundleIntegrity, verifyHardwareCaptureIntegrity } from "./hardware";
-import { dependencyLockHash, harnessDependencyLockHash, harnessSourceHash, invokeRuntime, runtimeCompiled, runtimeSourceHash, runtimeVersion } from "./runtime";
-import { writeStudioSnapshot, type ResearchTimelineInput } from "@mujica/studio";
+import { defaultReplaySettings, dependencyLockHash, evaluatorSourceHash, harnessDependencyLockHash, harnessSourceHash, invokeRuntime, runtimeCompiled, runtimeSourceHash, runtimeVersion, trainingSourceHash } from "./runtime";
+import { pruneReplayCache, pruneStudioCache, writeStudioSnapshot, type ResearchTimelineInput } from "@mujica/studio";
 import { loadReflexSearch } from "./reflex-artifact";
-import { loadFrozenPolicyArtifact } from "./policy-artifact";
+import {
+  loadFrozenPolicyCheckpoint,
+  loadFrozenPolicyWarmStartSource,
+  type FrozenPolicyCheckpoint,
+} from "./policy-artifact";
+import { startLiveStudioServer } from "./live-studio";
+import { compactLegacyRuns, inspectStudioStorage } from "./studio-storage";
+import { requireFullRunTrajectory, verifiedRunReplaySource } from "./run-artifact";
 
 function projectArtifact(kind: Artifact["kind"], id: string, path: string, immutable: boolean): Artifact { return { kind, id, path, immutable }; }
 async function exists(path: string): Promise<boolean> {
@@ -33,11 +40,27 @@ export function assertDomainProfilePlantCompatible(profile: { id: string; plantH
   }
 }
 
-export async function controllerIdentity(projectDir: string, id: string, override?: ControllerDefinition): Promise<{ definition: ControllerDefinition; rootDir: string; hash: string; trainingSteps: number }> {
+export async function controllerIdentity(
+  projectDir: string,
+  id: string,
+  override?: ControllerDefinition,
+  checkpointSteps?: number,
+): Promise<{
+  definition: ControllerDefinition;
+  rootDir: string;
+  hash: string;
+  trainingSteps: number;
+  policyCheckpoint?: FrozenPolicyCheckpoint;
+}> {
   const controller = await loadController(projectDir, id);
   const definition = override ?? controller.definition;
   if (definition.id !== id || definition.kind !== controller.definition.kind) throw new Error(`Controller override must preserve id and kind for '${id}'`);
   if (definition.kind === "program") {
+    if (checkpointSteps !== undefined) {
+      throw new Error(
+        `--checkpoint-steps requires a Policy Controller; '${id}' is a Program Controller`,
+      );
+    }
     confined(controller.rootDir, definition.entry);
     const packageHash = await hashDirectory(controller.rootDir);
     return { definition, rootDir: controller.rootDir, hash: override ? hashJson({ packageHash, definition }) : packageHash, trainingSteps: 0 };
@@ -45,22 +68,117 @@ export async function controllerIdentity(projectDir: string, id: string, overrid
   const policyDir = confined(resolve(projectDir), `policies/${definition.policy}`);
   if (!(await exists(join(policyDir, "manifest.json")))) throw new Error(`Frozen policy '${definition.policy}' does not exist`);
   const manifest = JSON.parse(await readFile(join(policyDir, "manifest.json"), "utf8")); const trainingSteps = Number(manifest.budget); if (!Number.isFinite(trainingSteps) || trainingSteps < 0) throw new Error(`Policy '${definition.policy}' has an invalid training budget`);
-  return { definition, rootDir: controller.rootDir, hash: await hashDirectory(policyDir), trainingSteps };
+  const policyHash = await hashDirectory(policyDir);
+  if (checkpointSteps === undefined) {
+    return {
+      definition,
+      rootDir: controller.rootDir,
+      hash: policyHash,
+      trainingSteps,
+    };
+  }
+  const policyCheckpoint = await loadFrozenPolicyCheckpoint(
+    projectDir,
+    definition.policy,
+    checkpointSteps,
+  );
+  return {
+    definition,
+    rootDir: controller.rootDir,
+    hash: hashJson({
+      kind: "diagnostic-policy-checkpoint-controller",
+      definition,
+      publishedPolicyHash: policyHash,
+      checkpointHash: policyCheckpoint.checkpointHash,
+    }),
+    trainingSteps: checkpointSteps,
+    policyCheckpoint,
+  };
 }
 
-async function baseRequest(project: ProjectContext, assembly: CompiledAssembly, controllerId: string, taskId: string, scenarioId: string, objectiveId: string, seed: number, override?: ControllerDefinition) {
-  const controller = await controllerIdentity(project.rootDir, controllerId, override);
+// authority-source:evaluator-request:start
+async function baseRequest(
+  project: ProjectContext,
+  assembly: CompiledAssembly,
+  controllerId: string,
+  taskId: string,
+  scenarioId: string,
+  objectiveId: string,
+  seed: number,
+  override?: ControllerDefinition,
+  checkpointSteps?: number,
+  runStorageKind: "compact-replay-v1" | "diagnostic-full-v1" = "compact-replay-v1",
+) {
+  const controller = await controllerIdentity(
+    project.rootDir,
+    controllerId,
+    override,
+    checkpointSteps,
+  );
   assertProgramControllerCompatible(controller.definition, assembly);
   const task = await loadTask(project.rootDir, taskId);
   assertTaskApplicable(task, assembly.id);
+  const [
+    runtimeSource,
+    evaluatorSource,
+    evaluatorDependencyLock,
+    scenario,
+    objective,
+  ] = await Promise.all([
+    runtimeSourceHash(),
+    evaluatorSourceHash(),
+    harnessDependencyLockHash(),
+    loadScenario(project.rootDir, scenarioId),
+    loadObjective(project.rootDir, objectiveId),
+  ]);
+  const evaluationIdentity = {
+    version: 2,
+    runtimeVersion,
+    evaluatorSourceHash: evaluatorSource,
+    evaluatorDependencyLockHash: evaluatorDependencyLock,
+    assemblyHash: assembly.assemblyHash,
+    executionHash: assembly.executionHash,
+    modelHash: assembly.modelHash,
+    controllerHash: controller.hash,
+    authorityProfileHash: null,
+    trainingSteps: controller.trainingSteps,
+    policyCheckpoint: controller.policyCheckpoint ?? null,
+    task,
+    scenario,
+    objective,
+    seed,
+  };
+  const transmittedEvaluationIdentity = JSON.parse(
+    JSON.stringify(evaluationIdentity),
+  );
+  const evaluationKeyMaterial = stableJson(
+    transmittedEvaluationIdentity,
+  );
   return {
     request: {
-      runtimeVersion, runtimeSourceHash: await runtimeSourceHash(), harnessSourceHash: await harnessSourceHash(), projectDir: project.rootDir, modelPath: assembly.modelPath, compiled: runtimeCompiled(assembly), controller: controller.definition, controllerRoot: controller.rootDir,
-      controllerHash: controller.hash, trainingSteps: controller.trainingSteps, task, scenario: await loadScenario(project.rootDir, scenarioId), objective: await loadObjective(project.rootDir, objectiveId), seed,
+      runtimeVersion, runtimeSourceHash: runtimeSource, evaluatorSourceHash: evaluatorSource, projectDir: project.rootDir, modelPath: assembly.modelPath, compiled: runtimeCompiled(assembly), controller: controller.definition, controllerRoot: controller.rootDir,
+      controllerHash: controller.hash, trainingSteps: controller.trainingSteps, task, scenario, objective, seed,
+      runStorage: {
+        kind: runStorageKind,
+        targetFramesPerSecond: 30,
+        maximumFrames: 1800,
+        footContactThresholdNewton: 1,
+      },
+      ...(controller.policyCheckpoint
+        ? { policyCheckpoint: controller.policyCheckpoint }
+        : {}),
+      evaluationCache: {
+        root: join(project.rootDir, ".mujica", "evaluation-cache"),
+        key: sha256(evaluationKeyMaterial),
+        keyMaterial: evaluationKeyMaterial,
+        identity: transmittedEvaluationIdentity,
+        maximumEntries: 256,
+      },
     },
     controller,
   };
 }
+// authority-source:evaluator-request:end
 
 export async function validateCommand(projectDir: string) {
   const result = await validateProject(projectDir); const definitions = await validateProjectDefinitions(projectDir); const inception = await assessProjectInception(projectDir); const runtimeModels = [];
@@ -69,11 +187,11 @@ export async function validateCommand(projectDir: string) {
 }
 
 export async function inspectCommand(projectDir: string) {
-  const project = await loadProject(projectDir); const inception = await assessProjectInception(project.rootDir); const charter = await loadDevelopmentCharter(project.rootDir); const components = await listComponentIds(project.rootDir); const assemblies = await listAssemblyIds(project.rootDir); const controllers = await listControllerIds(project.rootDir); const designStudies = await listDesignStudyIds(project.rootDir); const domainProfiles = await listDomainProfileIds(project.rootDir); const drivers = await listDriverPackageIds(project.rootDir); const calibrations = await listCalibrationIds(project.rootDir); const capturePlans = await listHardwareCapturePlanIds(project.rootDir);
+  const project = await loadProject(projectDir); const inception = await assessProjectInception(project.rootDir); const charter = await loadDevelopmentCharter(project.rootDir); const components = await listComponentIds(project.rootDir); const assemblies = await listAssemblyIds(project.rootDir); const controllers = await listControllerIds(project.rootDir); const designStudies = await listDesignStudyIds(project.rootDir); const designExperimentSeries = await listDesignExperimentSeriesIds(project.rootDir); const domainProfiles = await listDomainProfileIds(project.rootDir); const drivers = await listDriverPackageIds(project.rootDir); const calibrations = await listCalibrationIds(project.rootDir); const capturePlans = await listHardwareCapturePlanIds(project.rootDir);
   const policies = await listManifestDirectories(join(project.rootDir, "policies")); const runs = await listManifestDirectories(join(project.rootDir, "runs")); const trainingRuns = await listManifestDirectories(join(project.rootDir, "training-runs")); const calibrationRuns = await listManifestDirectories(join(project.rootDir, "calibration-runs")); const revisions = await listManifestDirectories(join(project.rootDir, "revisions")); const policyRevisions = await listManifestDirectories(join(project.rootDir, "policy-revisions"));
   const hardwareBundles = await listManifestDirectories(join(project.rootDir, "hardware-bundles")); const hardwareVerifications = await listManifestDirectories(join(project.rootDir, "hardware-verifications")); const hardwareCaptures = await listManifestDirectories(join(project.rootDir, "hardware-captures")); const humanObservations = await listManifestDirectories(join(project.rootDir, "human-observations")); const researchBriefs = await listManifestDirectories(join(project.rootDir, "research-briefs"));
   const twinAudits = await listManifestDirectories(join(project.rootDir, "twin-audits"));
-  return success("inspect", { project: project.manifest, inception, charter, counts: { components: components.length, assemblies: assemblies.length, controllers: controllers.length, designStudies: designStudies.length, domainProfiles: domainProfiles.length, drivers: drivers.length, calibrations: calibrations.length, capturePlans: capturePlans.length, policies: policies.length, runs: runs.length, trainingRuns: trainingRuns.length, calibrationRuns: calibrationRuns.length, revisions: revisions.length, policyRevisions: policyRevisions.length, hardwareBundles: hardwareBundles.length, hardwareVerifications: hardwareVerifications.length, hardwareCaptures: hardwareCaptures.length, twinAudits: twinAudits.length, humanObservations: humanObservations.length, researchBriefs: researchBriefs.length }, components, assemblies, controllers, designStudies, domainProfiles, drivers, calibrations, capturePlans, policies, runs, trainingRuns, calibrationRuns, revisions, policyRevisions, hardwareBundles, hardwareVerifications, hardwareCaptures, twinAudits, humanObservations, researchBriefs }, project);
+  return success("inspect", { project: project.manifest, inception, charter, counts: { components: components.length, assemblies: assemblies.length, controllers: controllers.length, designStudies: designStudies.length, designExperimentSeries: designExperimentSeries.length, domainProfiles: domainProfiles.length, drivers: drivers.length, calibrations: calibrations.length, capturePlans: capturePlans.length, policies: policies.length, runs: runs.length, trainingRuns: trainingRuns.length, calibrationRuns: calibrationRuns.length, revisions: revisions.length, policyRevisions: policyRevisions.length, hardwareBundles: hardwareBundles.length, hardwareVerifications: hardwareVerifications.length, hardwareCaptures: hardwareCaptures.length, twinAudits: twinAudits.length, humanObservations: humanObservations.length, researchBriefs: researchBriefs.length }, components, assemblies, controllers, designStudies, designExperimentSeries, domainProfiles, drivers, calibrations, capturePlans, policies, runs, trainingRuns, calibrationRuns, revisions, policyRevisions, hardwareBundles, hardwareVerifications, hardwareCaptures, twinAudits, humanObservations, researchBriefs }, project);
 }
 
 export async function driverListCommand(projectDir: string) {
@@ -132,8 +250,8 @@ export async function studioCommand(
       if (legacy.assemblyHash !== manifest.assemblyHash || legacy.id !== compiledInput.id) throw new Error(`Simulation Run '${runId}' legacy compiled model cache is inconsistent`);
     }
     const modelHash = sha256(await readFile(modelPath));
-    const trajectoryPath = join(runRoot, "trajectory.ndjson"); const trajectoryHash = sha256(await readFile(trajectoryPath));
-    const settings = { width: 640, height: 480, stride: 1, camera: { azimuth: 135, elevation: -22, distance: 1.4 } };
+    const replaySource = await verifiedRunReplaySource(runRoot, manifest);
+    const settings = defaultReplaySettings;
     return invokeRuntime("render-replay", {
       runtimeVersion,
       runtimeSourceHash: await runtimeSourceHash(),
@@ -142,8 +260,9 @@ export async function studioCommand(
       assemblyHash: manifest.assemblyHash,
       modelHash,
       modelPath,
-      trajectoryPath,
-      trajectoryHash,
+      trajectoryPath: replaySource.path,
+      trajectoryHash: replaySource.hash,
+      runReplaySource: replaySource.relativePath,
       outputRoot: join(project.rootDir, ".mujica", "replays"),
       settings,
     });
@@ -174,18 +293,125 @@ export async function studioCommand(
     ...(researchTimeline ? { researchTimeline: { ...researchTimeline, entries: timelineEntries } } : {}),
     ...(authorityCounterfactual ? { authorityCounterfactual } : {}),
   });
+  const replayRetention = await pruneReplayCache(join(project.rootDir, ".mujica", "replays"), {
+    preserve: [...replayByRun.values()].map((rendered) => rendered.id),
+    measure: false,
+  });
   const artifacts = [
     ...[...replayByRun.values()].map((rendered) => projectArtifact("simulation-replay", rendered.id, rendered.path, true)),
     projectArtifact("studio-snapshot", result.id, result.path, false),
   ];
   return success("studio", {
-    id: result.id, snapshotHash: result.snapshotHash, path: result.path, indexPath: result.indexPath, selectedRun: result.selectedRun, comparisonRun: result.comparisonRun,
-    replay: { id: replay.id, path: replay.path, frameCount: replay.manifest.frameCount, cached: replay.cached },
-    comparisonReplay: comparisonReplay ? { id: comparisonReplay.id, path: comparisonReplay.path, frameCount: comparisonReplay.manifest.frameCount, cached: comparisonReplay.cached } : null,
+    id: result.id, snapshotHash: result.snapshotHash, path: result.path, indexPath: result.indexPath, openPath: result.openPath, retention: result.retention, replayRetention, selectedRun: result.selectedRun, comparisonRun: result.comparisonRun,
+    replay: { id: replay.id, path: replay.path, frameCount: replay.manifest.frameCount, sourceFrameCount: replay.manifest.sourceFrameCount, sampling: replay.manifest.sampling, cached: replay.cached },
+    comparisonReplay: comparisonReplay ? { id: comparisonReplay.id, path: comparisonReplay.path, frameCount: comparisonReplay.manifest.frameCount, sourceFrameCount: comparisonReplay.manifest.sourceFrameCount, sampling: comparisonReplay.manifest.sampling, cached: comparisonReplay.cached } : null,
     researchReview: researchReview ? { experimentId: researchReview.review.lineage.experimentId, reviewHash: researchReview.reviewHash } : null,
     researchTimeline: researchTimeline ? { labId: researchTimeline.labId, selectedKey: researchTimeline.selectedKey, reviewCount: timelineEntries.length } : null,
     authorityCounterfactual: authorityCounterfactual ? { id: authorityCounterfactual.id, case: authorityCounterfactual.case.id } : null,
   }, project, artifacts);
+}
+
+export async function studioLiveCommand(
+  projectDir: string,
+  options: {
+    assembly?: string;
+    controller?: string;
+    task?: string;
+    scenario?: string;
+    objective?: string;
+    seed?: number;
+    port?: number;
+    diagnosticTrace?: boolean;
+  } = {},
+) {
+  const project = await loadProject(projectDir);
+  const assemblyId = options.assembly ?? project.manifest.defaults.assembly;
+  const controllerId = options.controller ?? project.manifest.defaults.controller;
+  const taskId = options.task ?? project.manifest.defaults.task;
+  const scenarioId = options.scenario ?? project.manifest.defaults.scenario;
+  const objectiveId = options.objective ?? project.manifest.defaults.objective;
+  const seed = options.seed ?? 42;
+  if (!Number.isSafeInteger(seed) || seed < 0) throw new Error("Live Studio seed must be a non-negative safe integer");
+  const assembly = await compileAssembly(project.rootDir, assemblyId);
+  const { request } = await baseRequest(
+    project,
+    assembly,
+    controllerId,
+    taskId,
+    scenarioId,
+    objectiveId,
+    seed,
+  );
+  const live = await startLiveStudioServer({
+    request: {
+      ...request,
+      diagnosticTrace: options.diagnosticTrace ?? false,
+    },
+    project: {
+      id: project.manifest.id,
+      name: project.manifest.name,
+      rootDir: project.rootDir,
+    },
+    ...(options.port === undefined ? {} : { port: options.port }),
+  });
+  return success("studio.live", {
+    id: live.sessionId,
+    sessionId: live.sessionId,
+    url: live.url,
+    openPath: live.url,
+    host: live.host,
+    port: live.port,
+    subject: {
+      assembly: assemblyId,
+      controller: controllerId,
+      task: taskId,
+      scenario: scenarioId,
+      objective: objectiveId,
+      seed,
+      diagnosticTrace: options.diagnosticTrace ?? false,
+    },
+    authority: {
+      loopbackOnly: true,
+      simulationOnly: true,
+      judgeAuthority: false,
+      hardwareAuthority: false,
+    },
+  }, project);
+}
+
+export async function studioStorageCommand(
+  projectDir: string,
+  options: { apply?: boolean; all?: boolean; runs?: string[] } = {},
+) {
+  const project = await loadProject(projectDir);
+  if (options.all && options.runs?.length) throw new Error("Choose either explicit --run values or --all");
+  if (options.apply && !options.all && !options.runs?.length) {
+    throw new Error("Legacy Run compaction requires explicit --run ID or --all");
+  }
+  if (options.all || options.runs?.length) {
+    const result = await compactLegacyRuns(project.rootDir, {
+      ...(options.apply === undefined ? {} : { apply: options.apply }),
+      ...(options.all ? {} : { runs: options.runs }),
+    });
+    return success("studio.storage", result, project);
+  }
+  const report = await inspectStudioStorage(project.rootDir);
+  return success("studio.storage", report, project);
+}
+
+export async function studioGcCommand(
+  projectDir: string,
+  options: { keep?: number; dryRun?: boolean; preserve?: string[] } = {},
+) {
+  const project = await loadProject(projectDir);
+  const [snapshots, replays] = await Promise.all([
+    pruneStudioCache(join(project.rootDir, ".mujica", "studio"), options),
+    pruneReplayCache(join(project.rootDir, ".mujica", "replays"), {
+      ...(options.keep === undefined ? {} : { keep: options.keep }),
+      ...(options.dryRun === undefined ? {} : { dryRun: options.dryRun }),
+    }),
+  ]);
+  return success("studio.gc", { snapshots, replays }, project);
 }
 
 export async function studioCaptureCommand(projectDir: string, captureId: string, episodeId: string) {
@@ -243,7 +469,7 @@ export async function studioCaptureCommand(projectDir: string, captureId: string
     stateContractAuthority = "derived-from-frozen-model";
   }
 
-  const settings = { width: 640, height: 480, stride: 1, camera: { azimuth: 135, elevation: -22, distance: 1.4 } };
+  const settings = defaultReplaySettings;
   const replay = await invokeRuntime("render-replay", {
     runtimeVersion,
     runtimeSourceHash: await runtimeSourceHash(),
@@ -284,11 +510,18 @@ export async function studioCaptureCommand(projectDir: string, captureId: string
       replay: { path: replay.path, manifest: replay.manifest },
     },
   });
+  const replayRetention = await pruneReplayCache(join(project.rootDir, ".mujica", "replays"), {
+    preserve: [replay.id],
+    measure: false,
+  });
   return success("studio", {
     id: result.id,
     snapshotHash: result.snapshotHash,
     path: result.path,
     indexPath: result.indexPath,
+    openPath: result.openPath,
+    retention: result.retention,
+    replayRetention,
     selectedRun: null,
     comparisonRun: null,
     hardwareCapture: {
@@ -299,7 +532,7 @@ export async function studioCaptureCommand(projectDir: string, captureId: string
       environment: capture.environment,
       mode: capture.mode,
     },
-    replay: { id: replay.id, path: replay.path, frameCount: replay.manifest.frameCount, cached: replay.cached },
+    replay: { id: replay.id, path: replay.path, frameCount: replay.manifest.frameCount, sourceFrameCount: replay.manifest.sourceFrameCount, sampling: replay.manifest.sampling, cached: replay.cached },
     comparisonReplay: null,
     researchReview: null,
   }, project, [
@@ -397,12 +630,13 @@ async function calibrationRuntimeSources(project: ProjectContext, definition: Ca
     const manifestPath = join(root, "manifest.json"); const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
     if (manifest.completed !== true || Number(manifest.version) < 3) throw new Error(`Calibration source Run '${source.run}' lacks commanded-Action/initial-state evidence`);
     if (manifest.assemblyHash !== assembly.assemblyHash) throw new Error(`Calibration source Run '${source.run}' Assembly differs from '${assembly.id}'`);
-    const trajectoryPath = join(root, "trajectory.ndjson"); const initialStatePath = join(root, "inputs", "initial-state.json");
+    const fullTrajectory = await requireFullRunTrajectory(root, manifest);
+    const initialStatePath = join(root, "inputs", "initial-state.json");
     sources.push({
       kind: "simulation-run", id: source.run, run: source.run,
       manifestHash: sha256(await readFile(manifestPath)),
       resultHash: manifest.resultHash,
-      trajectoryPath, trajectoryHash: sha256(await readFile(trajectoryPath)),
+      trajectoryPath: fullTrajectory.path, trajectoryHash: fullTrajectory.hash,
       initialStatePath, initialStateHash: sha256(await readFile(initialStatePath)),
     });
   }
@@ -810,11 +1044,27 @@ export async function designStudyCommand(projectDir: string, id: string) {
 }
 
 function dynamicProbeSupportFeet(frame: any): number {
+  if (Array.isArray(frame?.footContactForce)) {
+    return frame.footContactForce.filter((value: unknown) => Number(value) >= 1).length;
+  }
   const reported = Number(frame?.controllerTelemetry?.supportFeet);
-  if (Number.isFinite(reported)) return reported;
-  return Array.isArray(frame?.footContactForce)
-    ? frame.footContactForce.filter((value: unknown) => Number(value) >= 1).length
-    : 0;
+  return Number.isFinite(reported) ? reported : 0;
+}
+
+function dynamicProbeSupportDwellSeconds(frames: any[], minimumFeet: number): number {
+  let startedAt: number | null = null;
+  let longest = 0;
+  for (const frame of frames) {
+    const time = Number(frame.time);
+    if (!Number.isFinite(time)) continue;
+    if (dynamicProbeSupportFeet(frame) >= minimumFeet) {
+      startedAt ??= time;
+      longest = Math.max(longest, time - startedAt);
+    } else {
+      startedAt = null;
+    }
+  }
+  return longest;
 }
 
 function dynamicProbeWitness(frame: any) {
@@ -831,12 +1081,55 @@ function dynamicProbeWitness(frame: any) {
   };
 }
 
+function dynamicProbeCollisionWitnesses(frames: any[]) {
+  const groups = new Map<string, {
+    geoms: string[];
+    bodies: string[];
+    steps: number;
+    firstTimeSeconds: number;
+    lastTimeSeconds: number;
+    phases: Set<string>;
+  }>();
+  for (const frame of frames) {
+    if (!frame.disallowedSelfContact) continue;
+    const time = Number(frame.time);
+    const phase = String(frame.controllerPhase ?? frame.controllerTelemetry?.phase ?? "unreported");
+    for (const pair of frame.disallowedSelfContactPairs ?? []) {
+      const geoms = (pair.geoms ?? []).map(String);
+      const bodies = (pair.bodies ?? []).map(String);
+      const key = stableJson({ geoms, bodies });
+      const existing = groups.get(key);
+      if (existing) {
+        existing.steps += 1;
+        existing.lastTimeSeconds = time;
+        existing.phases.add(phase);
+      } else {
+        groups.set(key, {
+          geoms,
+          bodies,
+          steps: 1,
+          firstTimeSeconds: time,
+          lastTimeSeconds: time,
+          phases: new Set([phase]),
+        });
+      }
+    }
+  }
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      phases: [...group.phases].sort(),
+    }))
+    .sort((left, right) => right.steps - left.steps);
+}
+
 export function diagnoseDynamicProbeTrajectory(
   frames: any[],
   passed: boolean,
   expectations: {
     maximumDisallowedCollisionSteps: number;
     minimumJointLimitMarginRad: number;
+    minimumFourFootSupportDwellSeconds: number;
   },
   reorientationThresholdRad = 0.35,
 ) {
@@ -853,11 +1146,17 @@ export function diagnoseDynamicProbeTrajectory(
   const finalFrame = frames.at(-1)!;
   const minimumTiltRad = Number(bestTiltFrame.bodyTiltRad);
   const maximumSupportFeet = dynamicProbeSupportFeet(bestSupportFrame);
+  const fourFootSupportDwellSeconds = dynamicProbeSupportDwellSeconds(frames, 4);
+  const fourFootSupportRetained = (
+    fourFootSupportDwellSeconds
+    >= expectations.minimumFourFootSupportDwellSeconds
+  );
   const finalSupportFeet = dynamicProbeSupportFeet(finalFrame);
   const minimumJointLimitMarginRad = Math.min(...frames.map((frame) =>
     Number(frame.jointLimitMarginRad)));
   const disallowedCollisionSteps = frames.filter((frame) =>
     Boolean(frame.disallowedSelfContact)).length;
+  const collisionWitnesses = dynamicProbeCollisionWitnesses(frames);
   const failureModes: string[] = [];
   if (passed) {
     failureModes.push("RECOVERED");
@@ -873,7 +1172,9 @@ export function diagnoseDynamicProbeTrajectory(
     }
     if (maximumSupportFeet < 2) {
       failureModes.push("NO_FOOT_SUPPORT");
-    } else if (maximumSupportFeet >= 4 && finalSupportFeet < 2) {
+    } else if (maximumSupportFeet >= 4 && !fourFootSupportRetained) {
+      failureModes.push("TRANSIENT_FOUR_FOOT_CONTACT");
+    } else if (fourFootSupportRetained && finalSupportFeet < 2) {
       failureModes.push("SUPPORT_LOST_AFTER_CONTACT");
     }
     if (
@@ -886,6 +1187,8 @@ export function diagnoseDynamicProbeTrajectory(
   }
   const nextQuestion = failureModes.includes("SUPPORT_LOST_AFTER_CONTACT")
     ? "Can the plant-to-rise transition retain foot support instead of retracting into the failed basin?"
+    : failureModes.includes("TRANSIENT_FOUR_FOOT_CONTACT")
+      ? "Can morphology or readable contact-seeking logic retain four-foot support for the declared dwell instead of merely passing through contact?"
     : failureModes.includes("NO_FOOT_SUPPORT")
       ? "Can morphology or readable contact-seeking logic create at least two supporting feet before rise?"
       : failureModes.includes("REORIENTATION_NOT_RETAINED")
@@ -901,6 +1204,8 @@ export function diagnoseDynamicProbeTrajectory(
     mechanismSignals: {
       reorientationObserved: minimumTiltRad <= reorientationThresholdRad,
       fourFootSupportObserved: maximumSupportFeet >= 4,
+      fourFootSupportRetained,
+      fourFootSupportDwellSeconds,
       stableStandObserved: passed,
       collisionSafe: disallowedCollisionSteps <= expectations.maximumDisallowedCollisionSteps,
       jointLimitSafe: minimumJointLimitMarginRad >= expectations.minimumJointLimitMarginRad,
@@ -909,6 +1214,7 @@ export function diagnoseDynamicProbeTrajectory(
       closestToUpright: dynamicProbeWitness(bestTiltFrame),
       maximumSupport: dynamicProbeWitness(bestSupportFrame),
       final: dynamicProbeWitness(finalFrame),
+      collisions: collisionWitnesses,
     },
     phases: [...phases.entries()].map(([phase, rows]) => ({
       phase,
@@ -928,19 +1234,24 @@ export function routeDynamicProbeDevelopment(scenarios: any[], gatePassed: boole
     scenario.diagnosis.mechanismSignals.reorientationObserved).length;
   const scenariosWithFourFootSupport = scenarios.filter((scenario) =>
     scenario.diagnosis.mechanismSignals.fourFootSupportObserved).length;
+  const scenariosWithRetainedFourFootSupport = scenarios.filter((scenario) =>
+    scenario.diagnosis.mechanismSignals.fourFootSupportRetained).length;
   const scenariosWithStableStand = scenarios.filter((scenario) =>
     scenario.diagnosis.mechanismSignals.stableStandObserved).length;
   const unsafeScenarios = scenarios.filter((scenario) =>
     !scenario.diagnosis.mechanismSignals.collisionSafe
     || !scenario.diagnosis.mechanismSignals.jointLimitSafe).length;
-  const mechanismCoverageComplete = scenariosWithFourFootSupport === scenarios.length;
+  const mechanismCoverageComplete = scenariosWithRetainedFourFootSupport === scenarios.length;
+  const supportCreationCoverageComplete = scenariosWithFourFootSupport === scenarios.length;
   if (gatePassed) {
     return {
       nextDevelopmentEmphasis: "balanced",
       recommendedSurface: "complete-robot-validation",
       mechanismCoverageComplete,
+      supportCreationCoverageComplete,
       scenariosWithReorientation,
       scenariosWithFourFootSupport,
+      scenariosWithRetainedFourFootSupport,
       scenariosWithStableStand,
       unsafeScenarios,
       rationale: "Every frozen scenario reached stable standing; preserve the readable mechanism while moving to complete locked Mission validation.",
@@ -951,22 +1262,40 @@ export function routeDynamicProbeDevelopment(scenarios: any[], gatePassed: boole
       nextDevelopmentEmphasis: "balanced",
       recommendedSurface: "embodiment-controller-co-design",
       mechanismCoverageComplete,
+      supportCreationCoverageComplete,
       scenariosWithReorientation,
       scenariosWithFourFootSupport,
+      scenariosWithRetainedFourFootSupport,
       scenariosWithStableStand,
       unsafeScenarios,
-      rationale: "Every frozen scenario produced four-foot support, but at least one failed to retain it safely through rise; refine the transition and geometry together before Training.",
+      rationale: "Every frozen scenario retained four-foot support for the declared dwell, but at least one failed to carry it safely through stable standing; refine the transition and geometry together before Training.",
+    };
+  }
+  if (supportCreationCoverageComplete) {
+    return {
+      nextDevelopmentEmphasis: "design-reassessment",
+      recommendedSurface: "embodiment-controller-interface",
+      mechanismCoverageComplete,
+      supportCreationCoverageComplete,
+      scenariosWithReorientation,
+      scenariosWithFourFootSupport,
+      scenariosWithRetainedFourFootSupport,
+      scenariosWithStableStand,
+      unsafeScenarios,
+      rationale: "Every frozen scenario created four-foot contact, but at least one failed the declared retention dwell; keep Training locked and use bounded embodiment–Controller hand-off experiments.",
     };
   }
   return {
     nextDevelopmentEmphasis: "design-reassessment",
     recommendedSurface: "embodiment",
     mechanismCoverageComplete,
+    supportCreationCoverageComplete,
     scenariosWithReorientation,
     scenariosWithFourFootSupport,
+    scenariosWithRetainedFourFootSupport,
     scenariosWithStableStand,
     unsafeScenarios,
-    rationale: "At least one frozen scenario never produced four-foot support, so the declared dynamic mechanism remains structurally incomplete.",
+    rationale: "At least one frozen scenario never created four-foot support, so the declared dynamic mechanism remains structurally incomplete.",
   };
 }
 
@@ -990,12 +1319,22 @@ function dynamicProbeReport(result: any): string {
     ...result.scenarios.flatMap((scenario: any) => [
       `### ${scenario.scenario} · ${scenario.diagnosis.primaryFailureMode}`,
       "",
-      `Signals: reorientation=${scenario.diagnosis.mechanismSignals.reorientationObserved}, four-foot-support=${scenario.diagnosis.mechanismSignals.fourFootSupportObserved}, stable-stand=${scenario.diagnosis.mechanismSignals.stableStandObserved}, collision-safe=${scenario.diagnosis.mechanismSignals.collisionSafe}, joint-limit-safe=${scenario.diagnosis.mechanismSignals.jointLimitSafe}.`,
+      `Signals: reorientation=${scenario.diagnosis.mechanismSignals.reorientationObserved}, four-foot-contact=${scenario.diagnosis.mechanismSignals.fourFootSupportObserved}, retained-four-foot-support=${scenario.diagnosis.mechanismSignals.fourFootSupportRetained} (${scenario.diagnosis.mechanismSignals.fourFootSupportDwellSeconds.toFixed(3)} s), stable-stand=${scenario.diagnosis.mechanismSignals.stableStandObserved}, collision-safe=${scenario.diagnosis.mechanismSignals.collisionSafe}, joint-limit-safe=${scenario.diagnosis.mechanismSignals.jointLimitSafe}.`,
       "",
       `Closest upright witness: ${scenario.diagnosis.witnesses.closestToUpright.timeSeconds.toFixed(3)} s / ${scenario.diagnosis.witnesses.closestToUpright.phase}, tilt ${scenario.diagnosis.witnesses.closestToUpright.bodyTiltRad.toFixed(3)} rad, ${scenario.diagnosis.witnesses.closestToUpright.supportFeet} supporting feet.`,
       "",
       `Maximum-support witness: ${scenario.diagnosis.witnesses.maximumSupport.timeSeconds.toFixed(3)} s / ${scenario.diagnosis.witnesses.maximumSupport.phase}, ${scenario.diagnosis.witnesses.maximumSupport.supportFeet} supporting feet, tilt ${scenario.diagnosis.witnesses.maximumSupport.bodyTiltRad.toFixed(3)} rad.`,
       "",
+      ...(
+        scenario.diagnosis.witnesses.collisions.length > 0
+          ? [
+              "Disallowed collision witnesses:",
+              ...scenario.diagnosis.witnesses.collisions.map((collision: any) =>
+                `- ${collision.geoms.join(" ↔ ")} (${collision.steps} sampled steps, ${collision.firstTimeSeconds.toFixed(3)}–${collision.lastTimeSeconds.toFixed(3)} s, phases ${collision.phases.join(", ")})`),
+              "",
+            ]
+          : ["Disallowed collision witnesses: none.", ""]
+      ),
       `Next question: ${scenario.diagnosis.nextQuestion}`,
       "",
     ]),
@@ -1006,7 +1345,7 @@ function dynamicProbeReport(result: any): string {
     "",
     `Recommended surface: **${result.developmentDiagnosis.recommendedSurface}**`,
     "",
-    `Mechanism coverage: reorientation ${result.developmentDiagnosis.scenariosWithReorientation}/${result.scenarios.length}, four-foot support ${result.developmentDiagnosis.scenariosWithFourFootSupport}/${result.scenarios.length}, stable stand ${result.developmentDiagnosis.scenariosWithStableStand}/${result.scenarios.length}, unsafe ${result.developmentDiagnosis.unsafeScenarios}/${result.scenarios.length}.`,
+    `Mechanism coverage: reorientation ${result.developmentDiagnosis.scenariosWithReorientation}/${result.scenarios.length}, momentary four-foot contact ${result.developmentDiagnosis.scenariosWithFourFootSupport}/${result.scenarios.length}, retained four-foot support ${result.developmentDiagnosis.scenariosWithRetainedFourFootSupport}/${result.scenarios.length}, stable stand ${result.developmentDiagnosis.scenariosWithStableStand}/${result.scenarios.length}, unsafe ${result.developmentDiagnosis.unsafeScenarios}/${result.scenarios.length}.`,
     "",
     result.developmentDiagnosis.rationale,
     "",
@@ -1027,10 +1366,14 @@ function dynamicProbeHtml(result: any): string {
     const failed = scenario.checks.filter((check: any) => !check.passed)
       .map((check: any) => `<li>${escapeHtml(check.metric)}: ${escapeHtml(check.actual)} ${escapeHtml(check.comparator)} ${escapeHtml(check.threshold)}</li>`)
       .join("");
+    const collisions = scenario.diagnosis.witnesses.collisions
+      .map((collision: any) => `<li><code>${escapeHtml(collision.geoms.join(" ↔ "))}</code> · ${escapeHtml(collision.steps)} steps · ${escapeHtml(collision.firstTimeSeconds.toFixed(3))}–${escapeHtml(collision.lastTimeSeconds.toFixed(3))} s · ${escapeHtml(collision.phases.join(", "))}</li>`)
+      .join("");
     return `<article><header><div><div class="eyebrow">${escapeHtml(scenario.runId)}</div><h2>${escapeHtml(scenario.scenario)}</h2></div><strong class="${scenario.passed ? "pass" : "fail"}">${scenario.passed ? "PASS" : "FAIL"}</strong></header>`
       + `<div class="metrics"><span><b>${escapeHtml(scenario.metrics.selfRightingSuccess)}</b>self-right</span><span><b>${escapeHtml(scenario.metrics.finalBodyTiltRad.toFixed(3))}</b>final tilt</span><span><b>${escapeHtml(scenario.diagnosis.witnesses.maximumSupport.supportFeet)}</b>max support</span><span><b>${escapeHtml(scenario.metrics.minimumJointLimitMarginRad.toFixed(4))}</b>joint margin</span></div>`
       + `<p><strong>${escapeHtml(scenario.diagnosis.primaryFailureMode)}</strong><br><span class="summary">${escapeHtml(scenario.diagnosis.failureModes.join(" · "))}</span></p>`
       + `<p class="summary">${escapeHtml(scenario.diagnosis.nextQuestion)}</p>`
+      + `${collisions ? `<details open><summary>Collision witnesses</summary><ul>${collisions}</ul></details>` : ""}`
       + `${failed ? `<details open><summary>Failed gates</summary><ul>${failed}</ul></details>` : "<p class=\"pass\">All declared dynamic gates passed.</p>"}`
       + `<a href="../../../runs/${escapeHtml(scenario.runId)}/report.md">Open immutable run report</a></article>`;
   }).join("");
@@ -1051,6 +1394,7 @@ export async function designProbeCommand(projectDir: string, studyId: string, ca
     throw new Error(`Dynamic Design Probe refused: candidate '${candidateId}' is '${staticCandidate?.verdict ?? "UNKNOWN"}' in static Study '${staticEnvelope.data.id}'`);
   }
   const probe = candidate.dynamicProbe;
+  const probeController = await controllerIdentity(project.rootDir, probe.controller);
   const probeTask: any = await loadTask(project.rootDir, probe.task);
   const reorientationThresholdRad = Number(
     probeTask.recoveryTarget?.maximumBodyTiltRad ?? 0.35,
@@ -1064,6 +1408,7 @@ export async function designProbeCommand(projectDir: string, studyId: string, ca
       scenario,
       ...(probe.objective ? { objective: probe.objective } : {}),
       seed: probe.seed,
+      fullTrajectory: true,
     });
     const run: any = envelope.data;
     const checks = [
@@ -1089,10 +1434,16 @@ export async function designProbeCommand(projectDir: string, studyId: string, ca
         passed: Number(run.metrics.minimumJointLimitMarginRad) >= probe.expectations.minimumJointLimitMarginRad,
       },
     ];
-    const trajectory = (await readFile(
-      join(project.rootDir, "runs", run.runId, "trajectory.ndjson"),
-      "utf8",
-    )).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    const probeRunRoot = join(project.rootDir, "runs", run.runId);
+    const probeRunManifest = JSON.parse(
+      await readFile(join(probeRunRoot, "manifest.json"), "utf8"),
+    );
+    const probeReplay = await verifiedRunReplaySource(
+      probeRunRoot,
+      probeRunManifest,
+    );
+    const trajectory = (await readFile(probeReplay.path, "utf8"))
+      .trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
     const passed = checks.every((check) => check.passed);
     scenarios.push({
       scenario,
@@ -1141,6 +1492,7 @@ export async function designProbeCommand(projectDir: string, studyId: string, ca
     candidate: candidate.id,
     assembly: candidate.assembly,
     controller: probe.controller,
+    controllerHash: probeController.hash,
     task: probe.task,
     objective: probe.objective ?? project.manifest.defaults.objective,
     seed: probe.seed,
@@ -1158,7 +1510,7 @@ export async function designProbeCommand(projectDir: string, studyId: string, ca
     nextDevelopmentEmphasis: developmentDiagnosis.nextDevelopmentEmphasis,
     switchBackReason: gatePassed
       ? "The readable Controller demonstrates the declared mechanism across the frozen probe set; bounded Controller work may continue before any RL budget."
-      : `${probe.switchBackIf} Observed ${successfulScenarios}/${scenarios.length} passing scenarios and ${developmentDiagnosis.scenariosWithFourFootSupport}/${scenarios.length} with four-foot support, so increasing RL budget is not authorized by this probe.`,
+      : `${probe.switchBackIf} Observed ${successfulScenarios}/${scenarios.length} passing scenarios, ${developmentDiagnosis.scenariosWithFourFootSupport}/${scenarios.length} with momentary four-foot contact, and ${developmentDiagnosis.scenariosWithRetainedFourFootSupport}/${scenarios.length} with retained four-foot support, so increasing RL budget is not authorized by this probe.`,
     authorityBoundary: {
       claim: "bounded-simulated-dynamic-mechanism",
       designAcceptance: "none",
@@ -1176,12 +1528,25 @@ export async function designProbeCommand(projectDir: string, studyId: string, ca
       await writeJson(join(directory, "result.json"), result);
       await writeFile(join(directory, "report.md"), dynamicProbeReport(result));
       await writeFile(join(directory, "index.html"), dynamicProbeHtml(result));
+      await mkdir(join(directory, "inputs"), { recursive: true });
+      await cp(probeController.rootDir, join(directory, "inputs", "controller"), {
+        recursive: true,
+        errorOnExist: true,
+        filter: (source) => !source.includes("/__pycache__") && !source.endsWith("/.DS_Store"),
+      });
+      const controllerSourceHash = await hashDirectory(join(directory, "inputs", "controller"));
+      if (controllerSourceHash !== probeController.hash) {
+        throw new Error(`Dynamic Design Probe '${artifactId}' frozen Controller source differs from the executed package`);
+      }
       await writeJson(join(directory, "manifest.json"), {
         version: 1,
         id: artifactId,
         kind: result.kind,
         study: study.id,
         candidate: candidate.id,
+        controller: probe.controller,
+        controllerSourceHash,
+        controllerSourcePath: "inputs/controller",
         resultHash: sha256(await readFile(join(directory, "result.json"))),
         reportHash: sha256(await readFile(join(directory, "report.md"))),
         htmlHash: sha256(await readFile(join(directory, "index.html"))),
@@ -1201,6 +1566,14 @@ export async function designProbeCommand(projectDir: string, studyId: string, ca
     }
     if (stableJson(manifest.runResultHashes) !== stableJson(scenarios.map((scenario) => scenario.resultHash))) {
       throw new Error(`Dynamic Design Probe '${artifactId}' immutable Run identity is inconsistent`);
+    }
+    if (
+      manifest.controller !== probe.controller
+      || manifest.controllerSourceHash !== probeController.hash
+      || result.controllerHash !== probeController.hash
+      || await hashDirectory(join(target, String(manifest.controllerSourcePath))) !== manifest.controllerSourceHash
+    ) {
+      throw new Error(`Dynamic Design Probe '${artifactId}' frozen Controller source failed integrity verification`);
     }
   }
   await writeJson(join(project.rootDir, ".mujica", "design-probes", "current.json"), {
@@ -1232,6 +1605,321 @@ export async function designProbeCommand(projectDir: string, studyId: string, ca
   ]);
 }
 
+async function verifiedDesignProbe(
+  projectRoot: string,
+  definition: DesignExperimentSeriesDefinition,
+  experiment: DesignExperimentSeriesDefinition["experiments"][number],
+) {
+  const artifactRoot = confined(
+    join(projectRoot, ".mujica", "design-probes"),
+    experiment.probe,
+  );
+  const portable = experiment.resultEvidence;
+  if (!(await exists(join(artifactRoot, "manifest.json")))) {
+    if (experiment.sourceEvidence !== "result-only" || !portable) {
+      throw new Error(`Design Experiment Series '${definition.id}' Probe '${experiment.probe}' has no local immutable artifact or portable result-only evidence`);
+    }
+    const scenarios = new Map(portable.scenarios.map((scenario) => [
+      scenario.scenario,
+      {
+        scenario: scenario.scenario,
+        metrics: {
+          disallowedCollisionSteps: scenario.disallowedCollisionSteps,
+          minimumJointLimitMarginRad: scenario.minimumJointLimitMarginRad,
+          finalBodyTiltRad: scenario.finalBodyTiltRad,
+          finalBaseHeightM: scenario.finalBaseHeightM,
+        },
+        diagnosis: {
+          mechanismSignals: {
+            fourFootSupportDwellSeconds: scenario.fourFootSupportDwellSeconds,
+          },
+        },
+      },
+    ]));
+    for (const scenario of definition.protectedMechanism.requiredScenarios) {
+      if (!scenarios.has(scenario)) {
+        throw new Error(`Design Experiment Series '${definition.id}' portable Probe '${experiment.probe}' lacks protected Scenario '${scenario}'`);
+      }
+    }
+    if (experiment.disposition === "revert" && portable.gatePassed) {
+      throw new Error(`Design Experiment Series '${definition.id}' cannot REVERT passing portable Probe '${experiment.probe}'`);
+    }
+    return {
+      experiment,
+      manifest: null,
+      result: {
+        kind: "mujica-design-probe-result",
+        study: definition.study,
+        candidate: definition.candidate,
+        controller: portable.controller,
+        controllerHash: portable.controllerHash,
+        outcome: portable.outcome,
+        gatePassed: portable.gatePassed,
+      },
+      scenarios,
+      resultHash: portable.resultHash,
+      sourceFrozen: false,
+    };
+  }
+  const manifest = JSON.parse(await readFile(join(artifactRoot, "manifest.json"), "utf8"));
+  const resultBytes = await readFile(join(artifactRoot, "result.json"));
+  const reportBytes = await readFile(join(artifactRoot, "report.md"));
+  const htmlBytes = await readFile(join(artifactRoot, "index.html"));
+  const result = JSON.parse(resultBytes.toString("utf8"));
+  if (
+    manifest.id !== experiment.probe
+    || manifest.kind !== "mujica-design-probe-result"
+    || manifest.completed !== true
+    || manifest.resultHash !== sha256(resultBytes)
+    || manifest.reportHash !== sha256(reportBytes)
+    || manifest.htmlHash !== sha256(htmlBytes)
+    || result.kind !== "mujica-design-probe-result"
+    || result.study !== definition.study
+    || result.candidate !== definition.candidate
+    || stableJson(manifest.runResultHashes) !== stableJson(
+      result.scenarios.map((scenario: any) => scenario.resultHash),
+    )
+  ) {
+    throw new Error(`Design Experiment Series '${definition.id}' Probe '${experiment.probe}' failed integrity or subject verification`);
+  }
+  const scenarios = new Map(
+    result.scenarios.map((scenario: any) => [scenario.scenario, scenario]),
+  );
+  for (const scenario of definition.protectedMechanism.requiredScenarios) {
+    if (!scenarios.has(scenario)) {
+      throw new Error(`Design Experiment Series '${definition.id}' Probe '${experiment.probe}' lacks protected Scenario '${scenario}'`);
+    }
+  }
+  let sourceFrozen = false;
+  if (
+    typeof manifest.controllerSourceHash === "string"
+    && typeof manifest.controllerSourcePath === "string"
+    && typeof result.controllerHash === "string"
+  ) {
+    const frozenRoot = confined(artifactRoot, manifest.controllerSourcePath);
+    sourceFrozen = await hashDirectory(frozenRoot) === manifest.controllerSourceHash
+      && result.controllerHash === manifest.controllerSourceHash
+      && manifest.controller === result.controller;
+  }
+  if (experiment.sourceEvidence === "frozen" && !sourceFrozen) {
+    throw new Error(`Design Experiment Series '${definition.id}' Probe '${experiment.probe}' requires a verified frozen Controller source closure`);
+  }
+  if (portable) {
+    const localPortable = {
+      resultHash: manifest.resultHash,
+      controller: result.controller,
+      controllerHash: result.controllerHash ?? null,
+      outcome: result.outcome,
+      gatePassed: result.gatePassed,
+      scenarios: portable.scenarios.map((expected) => {
+        const scenario: any = scenarios.get(expected.scenario);
+        return {
+          scenario: expected.scenario,
+          fourFootSupportDwellSeconds: Number(scenario.diagnosis?.mechanismSignals?.fourFootSupportDwellSeconds),
+          disallowedCollisionSteps: Number(scenario.metrics?.disallowedCollisionSteps),
+          minimumJointLimitMarginRad: Number(scenario.metrics?.minimumJointLimitMarginRad),
+          finalBodyTiltRad: Number(scenario.metrics?.finalBodyTiltRad),
+          finalBaseHeightM: Number(scenario.metrics?.finalBaseHeightM),
+        };
+      }),
+    };
+    if (stableJson(localPortable) !== stableJson(portable)) {
+      throw new Error(`Design Experiment Series '${definition.id}' portable evidence for Probe '${experiment.probe}' differs from the local immutable artifact`);
+    }
+  }
+  if (experiment.disposition === "revert" && result.gatePassed === true) {
+    throw new Error(`Design Experiment Series '${definition.id}' cannot REVERT passing Probe '${experiment.probe}' without a different typed disposition`);
+  }
+  return {
+    experiment,
+    manifest,
+    result,
+    scenarios,
+    resultHash: manifest.resultHash as string,
+    sourceFrozen,
+  };
+}
+
+function designExperimentSeriesReport(result: any): string {
+  const experiments = result.experiments.map((experiment: any) =>
+    `| ${experiment.probe} | ${experiment.surface} | ${experiment.interventionClass} | ${experiment.disposition.toUpperCase()} | ${experiment.outcome} | ${experiment.sourceFrozen ? "frozen" : "result-only"} |`,
+  ).join("\n");
+  const witnesses = result.protectedMechanism.witnesses.map((witness: any) =>
+    `- ${witness.scenario}: four-foot support ${witness.fourFootSupportDwellSeconds.toFixed(3)} s; collisions ${witness.disallowedCollisionSteps}; joint margin ${witness.minimumJointLimitMarginRad.toFixed(4)} rad`,
+  ).join("\n");
+  return `# Design Experiment Series ${result.id}
+
+Stage: **${result.stage}**
+
+Retained mechanism: **${result.retainedProbe}**
+
+| Probe | Surface | Intervention class | Decision | Outcome | Source evidence |
+| --- | --- | --- | --- | --- | --- |
+${experiments}
+
+## Protected mechanism
+
+${witnesses}
+
+## Derived route
+
+- Development emphasis: ${result.route.nextDevelopmentEmphasis}
+- Next surface: ${result.route.nextSurface}
+- Rationale: ${result.route.rationale}
+- Switch condition: ${result.route.switchCondition}
+- Training authorized: no
+
+## Authority boundary
+
+This artifact derives development routing from immutable local simulation evidence. It cannot accept a capability or promote a robot revision.
+`;
+}
+
+function designExperimentSeriesHtml(result: any): string {
+  const experiments = result.experiments.map((experiment: any) =>
+    `<article><div><code>${escapeHtml(experiment.probe)}</code><h2>${escapeHtml(experiment.interventionClass)}</h2><p>${escapeHtml(experiment.hypothesis)}</p></div><div class="${experiment.disposition === "retain" ? "retain" : "revert"}">${escapeHtml(experiment.disposition.toUpperCase())}</div><small>${escapeHtml(experiment.surface)} · ${escapeHtml(experiment.outcome)} · ${experiment.sourceFrozen ? "frozen source" : "legacy result-only"}</small></article>`,
+  ).join("");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(result.name)}</title><style>
+:root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui;background:#080b10;color:#edf3f8}*{box-sizing:border-box}body{margin:0;padding:36px;background:radial-gradient(circle at 12% 0,#18334a 0,#080b10 42%);min-height:100vh}main{max-width:1120px;margin:auto}.eyebrow,code,small{font-family:ui-monospace,monospace}.eyebrow{color:#78d6d0;text-transform:uppercase;letter-spacing:.12em;font-size:11px}h1{font-size:clamp(38px,7vw,72px);line-height:.95;margin:12px 0}.summary{color:#aebdca;line-height:1.6;max-width:820px}.route{margin:24px 0;padding:20px;border:1px solid #2b4150;border-radius:16px;background:#101821}.grid{display:grid;gap:12px}article{display:grid;grid-template-columns:1fr auto;gap:8px 18px;padding:18px;border:1px solid #263542;border-radius:14px;background:#10161e}article h2{margin:8px 0}article p{color:#aebdca;margin:0}.retain,.revert{font-weight:800;letter-spacing:.1em}.retain{color:#67e6ae}.revert{color:#ff8c8c}small{grid-column:1/-1;color:#7890a3}@media(max-width:700px){body{padding:20px}}
+</style></head><body><main><div class="eyebrow">Mujica · causal design memory</div><h1>${escapeHtml(result.name)}</h1><p class="summary">Retained <code>${escapeHtml(result.retainedProbe)}</code> and protected its measured mechanism across ${result.protectedMechanism.witnesses.length} scenarios. ${result.exhaustedInterventionClasses.length} intervention classes are exhausted by reverted evidence.</p><section class="route"><strong>${escapeHtml(result.route.nextDevelopmentEmphasis)} → ${escapeHtml(result.route.nextSurface)}</strong><p class="summary">${escapeHtml(result.route.rationale)}</p><small>Training remains locked. ${escapeHtml(result.route.switchCondition)}</small></section><section class="grid">${experiments}</section></main></body></html>`;
+}
+
+export async function designExperimentSeriesCommand(projectDir: string, id: string) {
+  const project = await loadProject(projectDir);
+  const definition = await loadDesignExperimentSeries(project.rootDir, id);
+  const verified: Array<Awaited<ReturnType<typeof verifiedDesignProbe>>> = [];
+  for (const experiment of definition.experiments) {
+    verified.push(await verifiedDesignProbe(project.rootDir, definition, experiment));
+  }
+  const retained = verified.find((entry) => entry.experiment.probe === definition.retainedProbe);
+  if (!retained) throw new Error(`Design Experiment Series '${id}' retained Probe is unavailable`);
+  const witnesses = definition.protectedMechanism.requiredScenarios.map((scenario) => {
+    const evidence: any = retained.scenarios.get(scenario);
+    const witness = {
+      scenario,
+      fourFootSupportDwellSeconds: Number(
+        evidence.diagnosis?.mechanismSignals?.fourFootSupportDwellSeconds,
+      ),
+      disallowedCollisionSteps: Number(evidence.metrics?.disallowedCollisionSteps),
+      minimumJointLimitMarginRad: Number(evidence.metrics?.minimumJointLimitMarginRad),
+      finalBodyTiltRad: Number(evidence.metrics?.finalBodyTiltRad),
+      finalBaseHeightM: Number(evidence.metrics?.finalBaseHeightM),
+    };
+    if (
+      !Number.isFinite(witness.fourFootSupportDwellSeconds)
+      || witness.fourFootSupportDwellSeconds < definition.protectedMechanism.minimumFourFootSupportDwellSeconds
+      || witness.disallowedCollisionSteps > definition.protectedMechanism.maximumDisallowedCollisionSteps
+      || witness.minimumJointLimitMarginRad < definition.protectedMechanism.minimumJointLimitMarginRad
+    ) {
+      throw new Error(`Design Experiment Series '${id}' retained Probe no longer satisfies the protected mechanism in Scenario '${scenario}'`);
+    }
+    return witness;
+  });
+  const result = {
+    version: 1,
+    kind: "mujica-design-experiment-series-result",
+    definition: definition.id,
+    definitionHash: hashJson(definition),
+    name: definition.name,
+    stage: definition.stage,
+    study: definition.study,
+    candidate: definition.candidate,
+    experiments: verified.map((entry) => ({
+      probe: entry.experiment.probe,
+      hypothesis: entry.experiment.hypothesis,
+      interventionClass: entry.experiment.interventionClass,
+      surface: entry.experiment.surface,
+      disposition: entry.experiment.disposition,
+      sourceEvidence: entry.experiment.sourceEvidence,
+      sourceFrozen: entry.sourceFrozen,
+      resultHash: entry.resultHash,
+      controller: entry.result.controller,
+      controllerHash: entry.result.controllerHash ?? null,
+      outcome: entry.result.outcome,
+      gatePassed: entry.result.gatePassed,
+    })),
+    retainedProbe: definition.retainedProbe,
+    exhaustedInterventionClasses: definition.exhaustedInterventionClasses,
+    protectedMechanism: {
+      contract: definition.protectedMechanism,
+      witnesses,
+      passed: true,
+    },
+    route: definition.route,
+    sourceClosureComplete: verified.every((entry) => entry.sourceFrozen),
+    authorityBoundary: definition.authorityBoundary,
+  };
+  const artifactId = `design-series-${hashJson(result).slice(0, 16)}`;
+  const target = join(project.rootDir, ".mujica", "design-series", artifactId);
+  let cached = await exists(join(target, "manifest.json"));
+  if (!cached) {
+    await atomicDirectory(target, async (directory) => {
+      await writeJson(join(directory, "result.json"), { ...result, id: artifactId });
+      await writeFile(join(directory, "report.md"), designExperimentSeriesReport({ ...result, id: artifactId }));
+      await writeFile(join(directory, "index.html"), designExperimentSeriesHtml({ ...result, id: artifactId }));
+      await writeJson(join(directory, "manifest.json"), {
+        version: 1,
+        id: artifactId,
+        kind: result.kind,
+        definition: definition.id,
+        definitionHash: result.definitionHash,
+        stage: definition.stage,
+        study: definition.study,
+        candidate: definition.candidate,
+        retainedProbe: definition.retainedProbe,
+        resultHash: sha256(await readFile(join(directory, "result.json"))),
+        reportHash: sha256(await readFile(join(directory, "report.md"))),
+        htmlHash: sha256(await readFile(join(directory, "index.html"))),
+        probeIds: verified.map((entry) => entry.experiment.probe),
+        probeResultHashes: verified.map((entry) => entry.resultHash),
+        sourceClosureComplete: result.sourceClosureComplete,
+        completed: true,
+        authorityBoundary: definition.authorityBoundary,
+      });
+    });
+  } else {
+    const manifest = JSON.parse(await readFile(join(target, "manifest.json"), "utf8"));
+    for (const [file, key] of [["result.json", "resultHash"], ["report.md", "reportHash"], ["index.html", "htmlHash"]] as const) {
+      if (sha256(await readFile(join(target, file))) !== manifest[key]) {
+        throw new Error(`Design Experiment Series '${artifactId}' failed artifact integrity verification`);
+      }
+    }
+    if (
+      manifest.definitionHash !== result.definitionHash
+      || stableJson(manifest.probeResultHashes) !== stableJson(verified.map((entry) => entry.resultHash))
+    ) {
+      throw new Error(`Design Experiment Series '${artifactId}' immutable evidence identity is inconsistent`);
+    }
+  }
+  await writeJson(join(project.rootDir, ".mujica", "design-series", "current.json"), {
+    version: 1,
+    id: artifactId,
+    definition: definition.id,
+    stage: definition.stage,
+  });
+  return success("design.series", {
+    id: artifactId,
+    path: target,
+    cached,
+    definition: definition.id,
+    stage: definition.stage,
+    study: definition.study,
+    candidate: definition.candidate,
+    retainedProbe: definition.retainedProbe,
+    protectedMechanism: result.protectedMechanism,
+    exhaustedInterventionClasses: definition.exhaustedInterventionClasses,
+    route: definition.route,
+    sourceClosureComplete: result.sourceClosureComplete,
+    resultPath: join(target, "result.json"),
+    reportPath: join(target, "report.md"),
+    htmlPath: join(target, "index.html"),
+    authorityBoundary: definition.authorityBoundary,
+  }, project, [
+    ...verified.map((entry) => projectArtifact("design-probe", entry.experiment.probe, join(project.rootDir, ".mujica", "design-probes", entry.experiment.probe), true)),
+    projectArtifact("design-experiment-series", artifactId, target, true),
+  ]);
+}
+
 export async function assemblyInspectCommand(projectDir: string, id: string) {
   const project = await loadProject(projectDir); const source = await loadAssembly(project.rootDir, id); const compiled = await compileAssembly(project.rootDir, id);
   return success("assembly.inspect", { source, compiled }, project);
@@ -1241,16 +1929,42 @@ export async function assemblyCompareCommand(projectDir: string, from: string, t
   const project = await loadProject(projectDir); return success("assembly.compare", await compareAssemblies(project.rootDir, from, to), project);
 }
 
-export async function simulateCommand(projectDir: string, options: { assembly: string; controller: string; task: string; scenario: string; objective?: string; seed: number }) {
+export async function simulateCommand(projectDir: string, options: { assembly: string; controller: string; task: string; scenario: string; objective?: string; seed: number; checkpointSteps?: number; fullTrajectory?: boolean }) {
   const project = await loadProject(projectDir); const assembly = await compileAssembly(project.rootDir, options.assembly); const objective = options.objective ?? project.manifest.defaults.objective;
-  const { request } = await baseRequest(project, assembly, options.controller, options.task, options.scenario, objective, options.seed);
+  const { request } = await baseRequest(
+    project,
+    assembly,
+    options.controller,
+    options.task,
+    options.scenario,
+    objective,
+    options.seed,
+    undefined,
+    options.checkpointSteps,
+    options.fullTrajectory ? "diagnostic-full-v1" : "compact-replay-v1",
+  );
   const result = await invokeRuntime("simulate", request);
   return success("simulate", result, project, [projectArtifact("simulation-run", result.runId, result.artifactPath, true)]);
 }
 
+// authority-source:training-orchestration:start
 export async function executeTraining(project: ProjectContext, training: TrainingDefinition, seed: number, deadlineMs?: number) {
   const assembly = await compileAssembly(project.rootDir, training.assembly); const trainer = await loadTrainer(project.rootDir, training.trainer);
-  const trainerHash = await hashDirectory(trainer.rootDir); const sourceHash = await runtimeSourceHash(); const harnessHash = await harnessSourceHash(); const harnessDependencyHash = await harnessDependencyLockHash();
+  const trainerHash = await hashDirectory(trainer.rootDir); const sourceHash = await runtimeSourceHash(); const trainingHash = await trainingSourceHash(); const harnessDependencyHash = await harnessDependencyLockHash();
+  const promotionBenchmark = training.version === 1
+    ? null
+    : await loadBenchmark(project.rootDir, training.promotionBenchmark);
+  const promotionObjective = promotionBenchmark
+    ? await loadObjective(project.rootDir, promotionBenchmark.objective)
+    : null;
+  if (
+    promotionBenchmark?.compatibleAssemblies
+    && !promotionBenchmark.compatibleAssemblies.includes(assembly.id)
+  ) {
+    throw new Error(
+      `Training promotion Benchmark '${promotionBenchmark.id}' is not compatible with Assembly '${assembly.id}'`,
+    );
+  }
   const task = training.version === 1
     ? await loadTask(project.rootDir, training.task)
     : training.version === 3
@@ -1281,10 +1995,53 @@ export async function executeTraining(project: ProjectContext, training: Trainin
   }
   let warmStart: Record<string, any> | null = null;
   if (training.warmStart) {
-    const parent = await loadFrozenPolicyArtifact(
+    const parent = await loadFrozenPolicyWarmStartSource(
       project.rootDir,
       training.warmStart.policy,
+      training.warmStart.checkpointSteps,
     );
+    if (training.warmStart.priorController === "frozen-policy") {
+      const frozenPriorRoot = confined(parent.policyRoot, "prior");
+      const frozenPriorStat = await lstat(frozenPriorRoot);
+      if (
+        !frozenPriorStat.isDirectory()
+        || frozenPriorStat.isSymbolicLink()
+      ) {
+        throw new Error(
+          `Warm-start Policy '${training.warmStart.policy}' has no safe frozen Program prior`,
+        );
+      }
+      const frozenPriorDefinition = controllerSchema.parse(
+        JSON.parse(
+          await readFile(
+            join(frozenPriorRoot, "controller.json"),
+            "utf8",
+          ),
+        ),
+      );
+      const frozenPriorHash = await hashDirectory(frozenPriorRoot);
+      if (
+        frozenPriorDefinition.kind !== "program"
+        || frozenPriorDefinition.id !== training.priorController
+        || frozenPriorHash !== parent.manifest.priorControllerHash
+        || (
+          parent.architecture.actionTransform?.kind
+            === "program-controller-parameter-residual"
+          && parent.architecture.actionTransform.controllerHash
+            !== frozenPriorHash
+        )
+      ) {
+        throw new Error(
+          `Warm-start Policy '${training.warmStart.policy}' frozen Program prior failed immutable lineage verification`,
+        );
+      }
+      assertProgramControllerCompatible(frozenPriorDefinition, assembly);
+      priorController = {
+        definition: frozenPriorDefinition,
+        rootDir: frozenPriorRoot,
+        hash: frozenPriorHash,
+      };
+    }
     if (
       parent.manifest.executionHash !== assembly.executionHash
       || parent.manifest.observationContractHash
@@ -1318,6 +2075,10 @@ export async function executeTraining(project: ProjectContext, training: Trainin
       normalizerMode: training.warmStart.normalizer,
       trustRegion: training.warmStart.trustRegion,
       createdByTrainingRun: parent.trainingRunId,
+      checkpoint: parent.checkpoint,
+      priorControllerSource: (
+        training.warmStart.priorController ?? "project"
+      ),
     };
   }
   let reflexDistillation: Record<string, any> | null = null;
@@ -1416,14 +2177,14 @@ export async function executeTraining(project: ProjectContext, training: Trainin
   const timeoutMs = deadlineMs === undefined ? undefined : deadlineMs - Date.now();
   if (timeoutMs !== undefined && timeoutMs <= 0) throw new Error("Research Lab wall-clock budget exhausted before training");
   return await invokeRuntime("train", {
-    runtimeVersion, runtimeSourceHash: sourceHash, harnessSourceHash: harnessHash, harnessDependencyLockHash: harnessDependencyHash, projectDir: project.rootDir, modelPath: assembly.modelPath, compiled: runtimeCompiled(assembly), training, trainer: trainer.definition, trainerRoot: trainer.rootDir, trainerHash,
+    runtimeVersion, runtimeSourceHash: sourceHash, trainingSourceHash: trainingHash, harnessDependencyLockHash: harnessDependencyHash, projectDir: project.rootDir, modelPath: assembly.modelPath, compiled: runtimeCompiled(assembly), training, trainer: trainer.definition, trainerRoot: trainer.rootDir, trainerHash,
     priorController: priorController?.definition ?? null, priorControllerRoot: priorController?.rootDir ?? null, priorControllerHash: priorController?.hash ?? null,
     warmStart,
     reflexDistillation,
     domainProfile, domainProfileHash, domainProfileEvidenceHash,
-    task, scenarios, curriculum, progression, seed, dependencyLockHash: await dependencyLockHash(),
+    task, scenarios, curriculum, progression, promotionBenchmark, promotionObjective, seed, dependencyLockHash: await dependencyLockHash(),
     sourceHashes: {
-      runtime: sourceHash, harness: harnessHash, harnessDependencies: harnessDependencyHash, trainer: trainerHash,
+      runtime: sourceHash, trainingSource: trainingHash, harnessDependencies: harnessDependencyHash, trainer: trainerHash,
       priorController: priorController?.hash ?? null, domainProfile: domainProfileHash,
       warmStart: warmStart
         ? {
@@ -1434,6 +2195,8 @@ export async function executeTraining(project: ProjectContext, training: Trainin
           normalizerHash: warmStart.normalizerHash,
           normalizerMode: warmStart.normalizerMode,
           trustRegion: warmStart.trustRegion,
+          checkpoint: warmStart.checkpoint,
+          priorControllerSource: warmStart.priorControllerSource,
         }
         : null,
       reflexSearch: reflexDistillation
@@ -1444,10 +2207,13 @@ export async function executeTraining(project: ProjectContext, training: Trainin
         }
         : null,
       progressionDomainProfiles: progression?.map((stage) => ({ id: stage.id, hash: stage.domainProfileHash })) ?? null,
+      promotionBenchmark: promotionBenchmark ? hashJson(promotionBenchmark) : null,
+      promotionObjective: promotionObjective ? hashJson(promotionObjective) : null,
       assembly: assembly.assemblyHash, catalog: assembly.catalogHash, training: hashJson(training),
     },
   }, timeoutMs);
 }
+// authority-source:training-orchestration:end
 
 export async function trainCommand(projectDir: string, trainingId: string, seed: number) {
   const project = await loadProject(projectDir); const training = await loadTraining(project.rootDir, trainingId); const result = await executeTraining(project, training, seed);
@@ -1520,14 +2286,15 @@ export async function policyRequalifyCommand(projectDir: string, policyId: strin
   return success("policy.requalify", { id, path: target, sourcePolicyId: policyId, assembly: assemblyId, proof }, project, [projectArtifact("policy", id, target, true)]);
 }
 
-function lockPayload(benchmark: BenchmarkDefinition, baselineAssemblyHash: string, baselineControllerHash: string, objective: unknown, cases: Array<{ task: unknown; scenario: unknown }>, sourceHash: string, harnessHash: string, dependencyHash: string) {
-  return { version: 1, runtimeVersion, runtimeSourceHash: sourceHash, harnessSourceHash: harnessHash, evaluatorDependencyLockHash: dependencyHash, benchmarkId: benchmark.id, benchmarkHash: hashJson(benchmark), baselineAssemblyHash, baselineControllerHash, objectiveHash: hashJson(objective), cases: cases.map((item, index) => ({ id: benchmark.cases[index]?.id, taskHash: hashJson(item.task), scenarioHash: hashJson(item.scenario), seed: benchmark.cases[index]?.seed, weight: benchmark.cases[index]?.weight })) };
+// authority-source:benchmark-judge:start
+function lockPayload(benchmark: BenchmarkDefinition, baselineAssemblyHash: string, baselineControllerHash: string, objective: unknown, cases: Array<{ task: unknown; scenario: unknown }>, evaluatorHash: string, dependencyHash: string) {
+  return { version: 2, runtimeVersion, evaluatorSourceHash: evaluatorHash, evaluatorDependencyLockHash: dependencyHash, benchmarkId: benchmark.id, benchmarkHash: hashJson(benchmark), baselineAssemblyHash, baselineControllerHash, objectiveHash: hashJson(objective), cases: cases.map((item, index) => ({ id: benchmark.cases[index]?.id, taskHash: hashJson(item.task), scenarioHash: hashJson(item.scenario), seed: benchmark.cases[index]?.seed, weight: benchmark.cases[index]?.weight })) };
 }
 
 async function currentLockPayload(project: ProjectContext, benchmark: BenchmarkDefinition) {
   const assembly = await compileAssembly(project.rootDir, benchmark.baseline.assembly); const controller = await controllerIdentity(project.rootDir, benchmark.baseline.controller); const objective = await loadObjective(project.rootDir, benchmark.objective); const cases = [];
   for (const item of benchmark.cases) cases.push({ task: await loadTask(project.rootDir, item.task), scenario: await loadScenario(project.rootDir, item.scenario) });
-  const [sourceHash, harnessHash, dependencyHash] = await Promise.all([runtimeSourceHash(), harnessSourceHash(), harnessDependencyLockHash()]); return lockPayload(benchmark, assembly.assemblyHash, controller.hash, objective, cases, sourceHash, harnessHash, dependencyHash);
+  const [evaluatorHash, dependencyHash] = await Promise.all([evaluatorSourceHash(), harnessDependencyLockHash()]); return lockPayload(benchmark, assembly.assemblyHash, controller.hash, objective, cases, evaluatorHash, dependencyHash);
 }
 
 export async function benchmarkLockCommand(projectDir: string, id: string) {
@@ -1542,20 +2309,216 @@ export async function requireBenchmarkLock(project: ProjectContext, benchmark: B
   return stored;
 }
 
-export async function evaluatePair(project: ProjectContext, benchmark: BenchmarkDefinition, assemblyId: string, controllerId: string, override?: ControllerDefinition, deadlineMs?: number) {
-  const assembly = await compileAssembly(project.rootDir, assemblyId); const results = []; let weighted = 0; let totalWeight = 0;
-  for (const item of benchmark.cases) {
-    const timeoutMs = deadlineMs === undefined ? undefined : deadlineMs - Date.now();
-    if (timeoutMs !== undefined && timeoutMs <= 0) throw new Error("Research Lab wall-clock budget exhausted during evaluation");
-    const { request } = await baseRequest(project, assembly, controllerId, item.task, item.scenario, benchmark.objective, item.seed, override); const result = await invokeRuntime("evaluate-case", request, timeoutMs);
-    results.push({ case: item, metrics: result.metrics, score: result.score, resultHash: result.resultHash }); weighted += result.score.total * item.weight; totalWeight += item.weight;
-  }
-  return { assembly: assemblyId, controller: controllerId, assemblyHash: assembly.assemblyHash, aggregateScore: weighted / totalWeight, cases: results };
+function emitEvaluationProgress(event: Record<string, unknown>): void {
+  process.stderr.write(`${JSON.stringify({
+    kind: "mujica.progress",
+    operation: "evaluate",
+    ...event,
+  })}\n`);
 }
 
-export async function evaluateCommand(projectDir: string, options: { assembly: string; controller: string; benchmark: string }) {
-  const project = await loadProject(projectDir); const benchmark = await loadBenchmark(project.rootDir, options.benchmark); const lock = await requireBenchmarkLock(project, benchmark); const evaluation = await evaluatePair(project, benchmark, options.assembly, options.controller);
-  return success("evaluate", { benchmark: benchmark.id, lockHash: lock.lockHash, evaluation }, project);
+export async function evaluatePair(
+  project: ProjectContext,
+  benchmark: BenchmarkDefinition,
+  assemblyId: string,
+  controllerId: string,
+  override?: ControllerDefinition,
+  deadlineMs?: number,
+  caseIds?: readonly string[],
+  checkpointSteps?: number,
+  materializeEvidence = false,
+  runtimeInvoker: typeof invokeRuntime = invokeRuntime,
+) {
+  const assembly = await compileAssembly(project.rootDir, assemblyId); const results = []; let weighted = 0; let totalWeight = 0; let cacheHits = 0; let cacheMisses = 0;
+  const selectedCaseIds = caseIds ? new Set(caseIds) : null;
+  if (selectedCaseIds?.size === 0) throw new Error(`Benchmark '${benchmark.id}' partial evaluation requires at least one case`);
+  if (selectedCaseIds) {
+    const knownCaseIds = new Set(benchmark.cases.map((item) => item.id));
+    const missing = [...selectedCaseIds].filter((id) => !knownCaseIds.has(id));
+    if (missing.length) throw new Error(`Benchmark '${benchmark.id}' has no partial-evaluation case: ${missing.join(", ")}`);
+  }
+  const selectedCases = benchmark.cases.filter(
+    (item) => !selectedCaseIds || selectedCaseIds.has(item.id),
+  );
+  emitEvaluationProgress({
+    event: "evaluation-start",
+    benchmark: benchmark.id,
+    assembly: assemblyId,
+    controller: controllerId,
+    totalCases: selectedCases.length,
+  });
+  let completedCases = 0;
+  for (const item of benchmark.cases) {
+    if (selectedCaseIds && !selectedCaseIds.has(item.id)) continue;
+    emitEvaluationProgress({
+      event: "case-start",
+      benchmark: benchmark.id,
+      assembly: assemblyId,
+      controller: controllerId,
+      case: item.id,
+      completedCases,
+      totalCases: selectedCases.length,
+    });
+    const timeoutMs = deadlineMs === undefined ? undefined : deadlineMs - Date.now();
+    if (timeoutMs !== undefined && timeoutMs <= 0) throw new Error("Research Lab wall-clock budget exhausted during evaluation");
+    const { request } = await baseRequest(
+      project,
+      assembly,
+      controllerId,
+      item.task,
+      item.scenario,
+      benchmark.objective,
+      item.seed,
+      override,
+      checkpointSteps,
+    ); const result = await runtimeInvoker(
+      materializeEvidence ? "simulate" : "evaluate-case",
+      request,
+      timeoutMs,
+    );
+    if (!materializeEvidence) {
+      if (result.cached === true && result.cacheKind === "derived-evaluation") cacheHits++;
+      else cacheMisses++;
+    }
+    results.push({
+      case: item,
+      metrics: result.metrics,
+      score: result.score,
+      resultHash: result.resultHash,
+      runId: result.runId,
+      ...(materializeEvidence
+        ? { artifactPath: result.artifactPath }
+        : {}),
+    }); weighted += result.score.total * item.weight; totalWeight += item.weight;
+    completedCases++;
+    emitEvaluationProgress({
+      event: "case-complete",
+      benchmark: benchmark.id,
+      assembly: assemblyId,
+      controller: controllerId,
+      case: item.id,
+      completedCases,
+      totalCases: selectedCases.length,
+      score: result.score.total,
+      cached: result.cached === true,
+    });
+  }
+  const evaluation = {
+    assembly: assemblyId,
+    controller: controllerId,
+    assemblyHash: assembly.assemblyHash,
+    ...(checkpointSteps === undefined
+      ? {}
+      : {
+          policyCheckpoint: {
+            steps: checkpointSteps,
+            authority: "diagnostic-only",
+          },
+        }),
+    aggregateScore: weighted / totalWeight,
+    cases: results,
+  };
+  return {
+    ...evaluation,
+    evaluationCache: {
+      applicable: !materializeEvidence,
+      hits: cacheHits,
+      misses: cacheMisses,
+    },
+    ...(materializeEvidence
+      ? {
+          evidenceMaterialization: {
+            immutableRuns: results.length,
+            studioReady: true,
+          },
+        }
+      : {}),
+  } as typeof evaluation & {
+    evaluationCache?: {
+      applicable?: boolean;
+      hits: number;
+      misses: number;
+    };
+    evidenceMaterialization?: {
+      immutableRuns: number;
+      studioReady: boolean;
+    };
+  };
+}
+
+export async function evaluateCommand(
+  projectDir: string,
+  options: {
+    assembly: string;
+    controller: string;
+    benchmark: string;
+    checkpointSteps?: number;
+  },
+  runtimeInvoker: typeof invokeRuntime = invokeRuntime,
+) {
+  const project = await loadProject(projectDir); const benchmark = await loadBenchmark(project.rootDir, options.benchmark); const lock = await requireBenchmarkLock(project, benchmark); const evaluation = await evaluatePair(
+    project,
+    benchmark,
+    options.assembly,
+    options.controller,
+    undefined,
+    undefined,
+    undefined,
+    options.checkpointSteps,
+    true,
+    runtimeInvoker,
+  );
+  const evidenceCases = evaluation.cases.map((item) => {
+    const artifactPath = item.artifactPath;
+    if (typeof artifactPath !== "string") {
+      throw new Error(
+        `Locked evaluation case '${item.case.id}' did not materialize an immutable Studio-ready Run`,
+      );
+    }
+    return {
+      case: item.case.id,
+      runId: item.runId,
+      artifactPath,
+      studioArgv: ["studio", project.rootDir, "--run", item.runId],
+    };
+  });
+  const artifacts = evidenceCases.map((item) => projectArtifact(
+    "simulation-run",
+    item.runId,
+    item.artifactPath,
+    true,
+  ));
+  const lowest = [...evaluation.cases].sort(
+    (left, right) => left.score.total - right.score.total
+      || left.case.id.localeCompare(right.case.id),
+  )[0];
+  const publishedEvaluation = {
+    ...evaluation,
+    cases: evaluation.cases.map(({ artifactPath: _artifactPath, ...item }) => item),
+  };
+  return success(
+    "evaluate",
+    {
+      benchmark: benchmark.id,
+      lockHash: lock.lockHash,
+      evaluation: publishedEvaluation,
+      evidence: {
+        kind: "locked-evaluation-runs",
+        studioReady: true,
+        cases: evidenceCases.map(({ artifactPath: _artifactPath, ...item }) => item),
+      },
+    },
+    project,
+    artifacts,
+    lowest
+      ? [{
+          id: "open-lowest-scoring-case",
+          description: `Open locked case '${lowest.case.id}' in Studio`,
+          argv: ["studio", project.rootDir, "--run", lowest.runId],
+          effect: "creates-artifact",
+        }]
+      : [],
+  );
 }
 
 export async function candidateCommand(projectDir: string, id: string, apply: boolean, deadlineMs?: number) {
@@ -1570,6 +2533,19 @@ export async function candidateCommand(projectDir: string, id: string, apply: bo
     if (candidateCase && candidateCase.metrics.survivalRate < objective.gates.minimumSurvivalRate) gateReasons.push(`${candidateCase.case.id}: survival ${candidateCase.metrics.survivalRate.toFixed(3)} below gate`);
     if (candidateCase && candidateCase.metrics.targetDistance > 0 && candidateCase.metrics.forwardProgress < objective.gates.minimumForwardProgress) gateReasons.push(`${candidateCase.case.id}: forward progress ${candidateCase.metrics.forwardProgress.toFixed(3)} below gate`);
     if (candidateCase && candidateCase.metrics.targetDistance > 0 && candidateCase.metrics.signedForwardProgress < objective.gates.minimumSignedForwardProgress) gateReasons.push(`${candidateCase.case.id}: signed forward progress ${candidateCase.metrics.signedForwardProgress.toFixed(3)} below gate`);
+    if (candidateCase && (candidateCase.metrics.commandedPlanarPhaseCount ?? 0) > 0 && (candidateCase.metrics.minimumCommandedPlanarProgress ?? -1_000_000) < objective.gates.minimumCommandedPlanarProgress) gateReasons.push(`${candidateCase.case.id}: worst commanded planar phase progress ${(candidateCase.metrics.minimumCommandedPlanarProgress ?? 0).toFixed(3)} below gate`);
+    if (candidateCase && (candidateCase.metrics.commandedYawPhaseCount ?? 0) > 0 && (candidateCase.metrics.minimumCommandedYawProgress ?? -1_000_000) < objective.gates.minimumCommandedYawProgress) gateReasons.push(`${candidateCase.case.id}: worst commanded yaw phase progress ${(candidateCase.metrics.minimumCommandedYawProgress ?? 0).toFixed(3)} below gate`);
+    if (candidateCase && (candidateCase.metrics.commandedPlanarPhaseCount ?? 0) > 0 && (candidateCase.metrics.minimumCommandedPlanarPathEfficiency ?? 0) < objective.gates.minimumCommandedPlanarPathEfficiency) gateReasons.push(`${candidateCase.case.id}: worst commanded planar phase path efficiency ${(candidateCase.metrics.minimumCommandedPlanarPathEfficiency ?? 0).toFixed(3)} below gate`);
+    if (candidateCase && (candidateCase.metrics.commandedPlanarPhaseCount ?? 0) > 0 && (candidateCase.metrics.maximumCommandedPlanarCrossTrackM ?? 0) > objective.gates.maximumCommandedPlanarCrossTrackM) gateReasons.push(`${candidateCase.case.id}: commanded planar phase cross-track ${(candidateCase.metrics.maximumCommandedPlanarCrossTrackM ?? 0).toFixed(3)} exceeds gate`);
+    if (candidateCase && objective.gates.minimumLocomotionPeakSpeedMps !== undefined && (candidateCase.metrics.maximumCommandedPhaseTerminalDirectedSpeedMps ?? 0) < objective.gates.minimumLocomotionPeakSpeedMps) gateReasons.push(`${candidateCase.case.id}: peak terminal directed speed ${(candidateCase.metrics.maximumCommandedPhaseTerminalDirectedSpeedMps ?? 0).toFixed(3)} below gate`);
+    if (candidateCase && objective.gates.minimumAccelerationTransitionCount !== undefined && (candidateCase.metrics.accelerationTransitionCount ?? 0) < objective.gates.minimumAccelerationTransitionCount) gateReasons.push(`${candidateCase.case.id}: only ${candidateCase.metrics.accelerationTransitionCount ?? 0} qualifying acceleration transitions`);
+    if (candidateCase && objective.gates.minimumDecelerationTransitionCount !== undefined && (candidateCase.metrics.decelerationTransitionCount ?? 0) < objective.gates.minimumDecelerationTransitionCount) gateReasons.push(`${candidateCase.case.id}: only ${candidateCase.metrics.decelerationTransitionCount ?? 0} qualifying deceleration transitions`);
+    if (candidateCase && objective.gates.minimumAccelerationTerminalDirectedSpeedGainMps !== undefined && (candidateCase.metrics.minimumAccelerationTerminalDirectedSpeedGainMps ?? 0) < objective.gates.minimumAccelerationTerminalDirectedSpeedGainMps) gateReasons.push(`${candidateCase.case.id}: weakest terminal acceleration gain ${(candidateCase.metrics.minimumAccelerationTerminalDirectedSpeedGainMps ?? 0).toFixed(3)} m/s below gate`);
+    if (candidateCase && objective.gates.minimumDecelerationTerminalDirectedSpeedReductionMps !== undefined && (candidateCase.metrics.minimumDecelerationTerminalDirectedSpeedReductionMps ?? 0) < objective.gates.minimumDecelerationTerminalDirectedSpeedReductionMps) gateReasons.push(`${candidateCase.case.id}: weakest terminal deceleration reduction ${(candidateCase.metrics.minimumDecelerationTerminalDirectedSpeedReductionMps ?? 0).toFixed(3)} m/s below gate`);
+    if (candidateCase && objective.gates.minimumRunningAirbornePhaseCount !== undefined && (candidateCase.metrics.peakSpeedAirbornePhaseCount ?? 0) < objective.gates.minimumRunningAirbornePhaseCount) gateReasons.push(`${candidateCase.case.id}: only ${candidateCase.metrics.peakSpeedAirbornePhaseCount ?? 0} peak-speed phases contain measured flight`);
+    if (candidateCase && objective.gates.minimumRunningAirborneDurationSeconds !== undefined && (candidateCase.metrics.minimumPeakSpeedPhaseMaximumAirborneDurationSeconds ?? 0) < objective.gates.minimumRunningAirborneDurationSeconds) gateReasons.push(`${candidateCase.case.id}: shortest peak-speed phase flight ${(candidateCase.metrics.minimumPeakSpeedPhaseMaximumAirborneDurationSeconds ?? 0).toFixed(3)} s below gate`);
+    if (candidateCase && (candidateCase.metrics.stopPhaseCount ?? 0) > 0 && (candidateCase.metrics.maximumStopPlanarDriftM ?? 0) > objective.gates.maximumStopPlanarDriftM) gateReasons.push(`${candidateCase.case.id}: stop-phase planar drift ${(candidateCase.metrics.maximumStopPlanarDriftM ?? 0).toFixed(3)} exceeds gate`);
+    if (candidateCase && (candidateCase.metrics.stopPhaseCount ?? 0) > 0 && (candidateCase.metrics.maximumStopYawDriftRad ?? 0) > objective.gates.maximumStopYawDriftRad) gateReasons.push(`${candidateCase.case.id}: stop-phase yaw drift ${(candidateCase.metrics.maximumStopYawDriftRad ?? 0).toFixed(3)} exceeds gate`);
     if (candidateCase && candidateCase.metrics.backwardDisplacement > objective.gates.maximumBackwardDisplacement) gateReasons.push(`${candidateCase.case.id}: backward displacement ${candidateCase.metrics.backwardDisplacement.toFixed(3)} exceeds gate`);
     if (candidateCase && candidateCase.metrics.maximumBackwardPitchRad > objective.gates.maximumBackwardPitchRad) gateReasons.push(`${candidateCase.case.id}: backward pitch ${candidateCase.metrics.maximumBackwardPitchRad.toFixed(3)} exceeds gate`);
     if (candidateCase && candidateCase.metrics.maximumAbsolutePitchRad > objective.gates.maximumAbsolutePitchRad) gateReasons.push(`${candidateCase.case.id}: absolute pitch ${candidateCase.metrics.maximumAbsolutePitchRad.toFixed(3)} exceeds gate`);
@@ -1595,6 +2571,7 @@ export async function candidateCommand(projectDir: string, id: string, apply: bo
     if (candidateCase && (candidateCase.metrics.finalBodyTiltRad ?? 0) > objective.gates.maximumFinalBodyTiltRad) gateReasons.push(`${candidateCase.case.id}: final body tilt ${(candidateCase.metrics.finalBodyTiltRad ?? 0).toFixed(3)} exceeds gate`);
     if (candidateCase && (candidateCase.metrics.finalBaseHeightM ?? 1_000_000) < objective.gates.minimumFinalBaseHeightM) gateReasons.push(`${candidateCase.case.id}: final base height ${(candidateCase.metrics.finalBaseHeightM ?? 0).toFixed(3)} below gate`);
     if (candidateCase && (candidateCase.metrics.minimumJointLimitMarginRad ?? 1_000_000) < objective.gates.minimumJointLimitMarginRad) gateReasons.push(`${candidateCase.case.id}: joint-limit margin ${(candidateCase.metrics.minimumJointLimitMarginRad ?? 0).toFixed(3)} below gate`);
+    if (candidateCase && (candidateCase.metrics.minimumSelfCollisionMarginM ?? 1_000_000) < objective.gates.minimumSelfCollisionMarginM) gateReasons.push(`${candidateCase.case.id}: self-collision margin ${(candidateCase.metrics.minimumSelfCollisionMarginM ?? 0).toFixed(4)} m below gate`);
     if (candidateCase && candidateCase.metrics.peakActuator > objective.gates.maximumPeakActuator) gateReasons.push(`${candidateCase.case.id}: peak actuator ${candidateCase.metrics.peakActuator.toFixed(3)} exceeds gate`);
     if (candidateCase && (candidateCase.metrics.disallowedCollisionSteps ?? 0) > objective.gates.maximumDisallowedCollisionSteps) gateReasons.push(`${candidateCase.case.id}: ${candidateCase.metrics.disallowedCollisionSteps ?? 0} disallowed collision steps exceed gate`);
     if (candidateCase && Number(candidateCase.metrics.missionCompleted ?? true) < objective.gates.minimumMissionCompletion) gateReasons.push(`${candidateCase.case.id}: causal Mission did not complete`);
@@ -1647,9 +2624,11 @@ export function candidateSelection(gateReasons: string[], scoreDelta: number, ba
   const selectionReason = verdict === "KEEP" ? (baselineViolationCount > 0 ? "fewer-gate-violations" as const : "score-improvement-within-feasibility-tier" as const) : (gateReasons.length ? "candidate-gate-violation" as const : "no-feasibility-or-score-improvement" as const);
   return { verdict, selectionReason };
 }
+// authority-source:benchmark-judge:end
 
+// authority-source:diagnostic-judge:start
 export type GateAssessment = {
-  id: "survival" | "forward-progress" | "signed-forward-progress" | "backward-displacement" | "backward-pitch" | "pitch-angle" | "pitch-rate" | "body-tilt" | "lateral-drift" | "planar-excursion" | "planar-velocity-tracking" | "yaw-rate-tracking" | "transition-terminal-planar" | "transition-terminal-yaw" | "planar-settling-time" | "planar-braking-settling-time" | "yaw-settling-time" | "planar-overshoot" | "yaw-overshoot" | "unsettled-planar" | "unsettled-yaw" | "joint-jerk" | "body-angular-jerk" | "action-slew" | "actuator-saturation" | "foot-slip" | "foot-impact" | "self-righting" | "stable-stand-time" | "stable-standing-dwell" | "recovery-relapse" | "final-body-tilt" | "final-base-height" | "joint-limit-margin" | "peak-actuator" | "disallowed-collision" | "mission-completion" | "mission-phase-timeouts" | "score-regression";
+  id: ObjectiveGateId;
   metric: string; comparator: ">=" | "<="; threshold: number; value: number; margin: number; passed: boolean; enforced: boolean; severity: number;
 };
 
@@ -1665,6 +2644,23 @@ export function diagnosticGates(objective: Awaited<ReturnType<typeof loadObjecti
   gates.push(lower("survival", "survivalRate", candidate.metrics.survivalRate, objective.gates.minimumSurvivalRate));
   if (candidate.metrics.targetDistance > 0) gates.push(lower("forward-progress", "forwardProgress", candidate.metrics.forwardProgress, objective.gates.minimumForwardProgress));
   if (candidate.metrics.targetDistance > 0) gates.push(lower("signed-forward-progress", "signedForwardProgress", candidate.metrics.signedForwardProgress ?? candidate.metrics.forwardProgress, objective.gates.minimumSignedForwardProgress));
+  if ((candidate.metrics.commandedPlanarPhaseCount ?? 0) > 0) {
+    gates.push(lower("commanded-planar-progress", "minimumCommandedPlanarProgress", candidate.metrics.minimumCommandedPlanarProgress ?? -1_000_000, objective.gates.minimumCommandedPlanarProgress ?? -1_000_000));
+    gates.push(lower("commanded-planar-efficiency", "minimumCommandedPlanarPathEfficiency", candidate.metrics.minimumCommandedPlanarPathEfficiency ?? 0, objective.gates.minimumCommandedPlanarPathEfficiency ?? 0));
+    gates.push(upper("commanded-planar-cross-track", "maximumCommandedPlanarCrossTrackM", candidate.metrics.maximumCommandedPlanarCrossTrackM ?? 0, objective.gates.maximumCommandedPlanarCrossTrackM ?? 1_000_000, 0.1));
+  }
+  if (objective.gates.minimumLocomotionPeakSpeedMps !== undefined) gates.push(lower("locomotion-peak-speed", "maximumCommandedPhaseTerminalDirectedSpeedMps", candidate.metrics.maximumCommandedPhaseTerminalDirectedSpeedMps ?? 0, objective.gates.minimumLocomotionPeakSpeedMps));
+  if (objective.gates.minimumAccelerationTransitionCount !== undefined) gates.push(lower("locomotion-acceleration-count", "accelerationTransitionCount", candidate.metrics.accelerationTransitionCount ?? 0, objective.gates.minimumAccelerationTransitionCount));
+  if (objective.gates.minimumDecelerationTransitionCount !== undefined) gates.push(lower("locomotion-deceleration-count", "decelerationTransitionCount", candidate.metrics.decelerationTransitionCount ?? 0, objective.gates.minimumDecelerationTransitionCount));
+  if (objective.gates.minimumAccelerationTerminalDirectedSpeedGainMps !== undefined) gates.push(lower("locomotion-acceleration-gain", "minimumAccelerationTerminalDirectedSpeedGainMps", candidate.metrics.minimumAccelerationTerminalDirectedSpeedGainMps ?? 0, objective.gates.minimumAccelerationTerminalDirectedSpeedGainMps));
+  if (objective.gates.minimumDecelerationTerminalDirectedSpeedReductionMps !== undefined) gates.push(lower("locomotion-deceleration-reduction", "minimumDecelerationTerminalDirectedSpeedReductionMps", candidate.metrics.minimumDecelerationTerminalDirectedSpeedReductionMps ?? 0, objective.gates.minimumDecelerationTerminalDirectedSpeedReductionMps));
+  if (objective.gates.minimumRunningAirbornePhaseCount !== undefined) gates.push(lower("running-airborne-phase-count", "peakSpeedAirbornePhaseCount", candidate.metrics.peakSpeedAirbornePhaseCount ?? 0, objective.gates.minimumRunningAirbornePhaseCount));
+  if (objective.gates.minimumRunningAirborneDurationSeconds !== undefined) gates.push(lower("running-airborne-duration", "minimumPeakSpeedPhaseMaximumAirborneDurationSeconds", candidate.metrics.minimumPeakSpeedPhaseMaximumAirborneDurationSeconds ?? 0, objective.gates.minimumRunningAirborneDurationSeconds));
+  if ((candidate.metrics.commandedYawPhaseCount ?? 0) > 0) gates.push(lower("commanded-yaw-progress", "minimumCommandedYawProgress", candidate.metrics.minimumCommandedYawProgress ?? -1_000_000, objective.gates.minimumCommandedYawProgress ?? -1_000_000));
+  if ((candidate.metrics.stopPhaseCount ?? 0) > 0) {
+    gates.push(upper("stop-planar-drift", "maximumStopPlanarDriftM", candidate.metrics.maximumStopPlanarDriftM ?? 0, objective.gates.maximumStopPlanarDriftM ?? 1_000_000, 0.1));
+    gates.push(upper("stop-yaw-drift", "maximumStopYawDriftRad", candidate.metrics.maximumStopYawDriftRad ?? 0, objective.gates.maximumStopYawDriftRad ?? 1_000_000, 0.5));
+  }
   gates.push(upper("backward-displacement", "backwardDisplacement", candidate.metrics.backwardDisplacement ?? 0, objective.gates.maximumBackwardDisplacement, 0.1));
   gates.push(upper("backward-pitch", "maximumBackwardPitchRad", candidate.metrics.maximumBackwardPitchRad ?? 0, objective.gates.maximumBackwardPitchRad, 0.5));
   gates.push(upper("pitch-angle", "maximumAbsolutePitchRad", candidate.metrics.maximumAbsolutePitchRad ?? 0, objective.gates.maximumAbsolutePitchRad, 0.5));
@@ -1689,6 +2685,7 @@ export function diagnosticGates(objective: Awaited<ReturnType<typeof loadObjecti
   gates.push(upper("actuator-saturation", "actuatorSaturationRate", candidate.metrics.actuatorSaturationRate ?? 0, objective.gates.maximumActuatorSaturationRate ?? 1, 1));
   gates.push(upper("foot-slip", "meanFootSlipSpeedMps", candidate.metrics.meanFootSlipSpeedMps ?? 0, objective.gates.maximumMeanFootSlipSpeedMps ?? 1_000_000));
   gates.push(upper("foot-impact", "peakFootContactImpactNPerSec", candidate.metrics.peakFootContactImpactNPerSec ?? 0, objective.gates.maximumPeakFootContactImpactNPerSec ?? 1_000_000));
+  gates.push(upper("foot-contact-force", "peakFootContactForceNewton", candidate.metrics.peakFootContactForceNewton ?? 0, objective.gates.maximumPeakFootContactForceNewton ?? 1_000_000));
   gates.push(lower("self-righting", "selfRightingSuccess", candidate.metrics.selfRightingSuccess ?? 0, objective.gates.minimumSelfRightingSuccess ?? 0));
   gates.push(upper("stable-stand-time", "timeToStableStandSeconds", candidate.metrics.timeToStableStandSeconds ?? 0, objective.gates.maximumTimeToStableStandSeconds ?? 1_000_000, 1));
   gates.push(lower("stable-standing-dwell", "stableStandingDwellSeconds", candidate.metrics.stableStandingDwellSeconds ?? 0, objective.gates.minimumStableStandingDwellSeconds ?? 0));
@@ -1696,6 +2693,7 @@ export function diagnosticGates(objective: Awaited<ReturnType<typeof loadObjecti
   gates.push(upper("final-body-tilt", "finalBodyTiltRad", candidate.metrics.finalBodyTiltRad ?? 0, objective.gates.maximumFinalBodyTiltRad ?? Math.PI, 0.5));
   gates.push(lower("final-base-height", "finalBaseHeightM", candidate.metrics.finalBaseHeightM ?? 1_000_000, objective.gates.minimumFinalBaseHeightM ?? 0));
   gates.push(lower("joint-limit-margin", "minimumJointLimitMarginRad", candidate.metrics.minimumJointLimitMarginRad ?? 1_000_000, objective.gates.minimumJointLimitMarginRad ?? 0));
+  gates.push(lower("self-collision-margin", "minimumSelfCollisionMarginM", candidate.metrics.minimumSelfCollisionMarginM ?? 1_000_000, objective.gates.minimumSelfCollisionMarginM ?? -1_000_000));
   gates.push(upper("peak-actuator", "peakActuator", candidate.metrics.peakActuator ?? 0, objective.gates.maximumPeakActuator ?? 1_000_000, 8));
   gates.push(upper(
     "disallowed-collision",
@@ -1709,11 +2707,16 @@ export function diagnosticGates(objective: Awaited<ReturnType<typeof loadObjecti
   if (baseline) gates.push(lower("score-regression", "scoreDelta", candidate.score.total - baseline.score.total, -objective.gates.maximumRegression));
   return gates;
 }
+// authority-source:diagnostic-judge:end
 
 export function diagnosticHypotheses(violations: GateAssessment[]) {
   const hypotheses: Array<{ kind: "hypothesis"; surface: "controller" | "assembly" | "training"; description: string; rationale: string }> = [];
   if (violations.some((gate) => gate.id === "survival")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect the fall event and pre-fall trajectory before changing task performance terms.", rationale: "The measured survival gate failed; stability is prerequisite evidence." });
   if (violations.some((gate) => gate.id === "forward-progress" || gate.id === "signed-forward-progress" || gate.id === "backward-displacement")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect target-direction displacement and test gait timing, traction authority, or measured slip recovery on this fixed case.", rationale: "Survival alone did not produce the required signed target-direction progress or the robot moved backward beyond the locked allowance." });
+  if (violations.some((gate) => gate.id === "commanded-planar-progress" || gate.id === "commanded-yaw-progress")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect the worst command phase in fixed world coordinates and test whether the readable mechanism creates correctly signed translation or rotation before tuning tracking error.", rationale: "At least one non-zero command phase failed to create the required physical response; aggregate endpoint and survival evidence cannot substitute for that phase." });
+  if (violations.some((gate) => gate.id === "commanded-planar-efficiency" || gate.id === "commanded-planar-cross-track")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Compare signed displacement with total root path, planted-foot slip, and cross-track excursion before increasing gait amplitude.", rationale: "The robot spent motion budget on oscillation, sliding, or off-axis travel instead of directed locomotion." });
+  if (violations.some((gate) => gate.id === "locomotion-peak-speed" || gate.id === "locomotion-acceleration-count" || gate.id === "locomotion-deceleration-count" || gate.id === "locomotion-acceleration-gain" || gate.id === "locomotion-deceleration-reduction")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect the phase-local commanded and measured speed staircase, then test bounded stride, frequency, duty-factor, or speed-planner changes without weakening the fixed-world progress gates.", rationale: "The episode did not demonstrate the required peak speed or the expected measured-speed ordering across its authored acceleration/deceleration transitions." });
+  if (violations.some((gate) => gate.id === "stop-planar-drift" || gate.id === "stop-yaw-drift")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect the stop-phase peak excursion and command-filter state, then test a bounded braking/stance handoff.", rationale: "The robot continued translating or rotating after a zero command even if the phase ended near its starting pose." });
   if (violations.some((gate) => gate.id === "backward-pitch" || gate.id === "pitch-angle" || gate.id === "pitch-rate" || gate.id === "body-tilt")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect signed pitch and yaw-invariant body tilt, then test bounded front/rear posture or foot-placement feedback before increasing gait authority.", rationale: "Backward pitch, body pitch angle/rate, or quaternion-derived torso tilt exceeded the locked stability envelope." });
   if (violations.some((gate) => gate.id === "lateral-drift")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Test delay-aware lateral-state feedback or foot-placement recovery without changing the fixed disturbance.", rationale: "Measured lateral displacement exceeded the locked gate while the Controller owns the current recovery response." });
   if (violations.some((gate) => gate.id === "planar-excursion")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect the peak displacement frame and test bounded stance damping, body-state feedback, or support-foot placement before accepting a small final drift.", rationale: "The robot returned near its start but exceeded the allowed transient planar excursion during the disturbance." });
@@ -1725,6 +2728,7 @@ export function diagnosticHypotheses(violations: GateAssessment[]) {
   if (violations.some((gate) => gate.id === "action-slew" || gate.id === "actuator-saturation")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect applied-Action slew and saturation together, then test bounded output shaping, gain wind-up, delay compensation, or actuator authority.", rationale: "The applied control stream changed too quickly or spent too much time at declared control bounds." });
   if (violations.some((gate) => gate.id === "foot-slip")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect planted-foot intervals, load transfer, contact timing, and foot placement without changing the locked friction case.", rationale: "Exact MuJoCo foot-site motion while contact persisted exceeded the planted-slip gate." });
   if (violations.some((gate) => gate.id === "foot-impact")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect touchdown frames and test bounded clearance, phase timing, vertical landing speed, or joint damping.", rationale: "The positive touch-force derivative exceeded the locked contact-impact gate." });
+  if (violations.some((gate) => gate.id === "foot-contact-force")) hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Inspect load distribution, landing compliance, and disturbance contact before increasing actuator authority.", rationale: "The peak physical foot-contact force exceeded the locked load gate." });
   if (violations.some((gate) => gate.id === "recovery-relapse")) {
     hypotheses.push({ kind: "hypothesis", surface: "controller", description: "Replay from the first self-right event through the next physical failure envelope entry; test a bounded recovery-to-locomotion handoff ramp and stability monitor.", rationale: "The robot stood up once but did not preserve that recovery while resuming the same continuous Mission." });
     hypotheses.push({ kind: "hypothesis", surface: "training", description: "Train and evaluate the complete post-recovery locomotion suffix with causal, bounded residual authority instead of terminating the episode at first self-right.", rationale: "A first-success recovery reward cannot teach durable handoff behavior when later relapse remains outside the optimized horizon." });
@@ -1739,16 +2743,16 @@ export function diagnosticHypotheses(violations: GateAssessment[]) {
   return hypotheses;
 }
 
-export async function diagnoseCommand(projectDir: string, options: { assembly: string; controller: string; benchmark: string }) {
+export async function diagnoseCommand(projectDir: string, options: { assembly: string; controller: string; benchmark: string; checkpointSteps?: number }) {
   const project = await loadProject(projectDir); const benchmark = await loadBenchmark(project.rootDir, options.benchmark); const lock = await requireBenchmarkLock(project, benchmark); const objective = await loadObjective(project.rootDir, benchmark.objective);
-  const baseline = await evaluatePair(project, benchmark, benchmark.baseline.assembly, benchmark.baseline.controller); const evaluation = options.assembly === benchmark.baseline.assembly && options.controller === benchmark.baseline.controller ? baseline : await evaluatePair(project, benchmark, options.assembly, options.controller);
+  const baseline = await evaluatePair(project, benchmark, benchmark.baseline.assembly, benchmark.baseline.controller); const evaluation = options.checkpointSteps === undefined && options.assembly === benchmark.baseline.assembly && options.controller === benchmark.baseline.controller ? baseline : await evaluatePair(project, benchmark, options.assembly, options.controller, undefined, undefined, undefined, options.checkpointSteps);
   const cases = evaluation.cases.map((item, index) => {
     const gates = diagnosticGates(objective, item, baseline.cases[index]); const violations = gates.filter((gate) => gate.enforced && !gate.passed); const severity = violations.reduce((sum, gate) => sum + gate.severity, 0);
-    const reproduceArgv = ["simulate", project.rootDir, "--assembly", options.assembly, "--controller", options.controller, "--task", item.case.task, "--scenario", item.case.scenario, "--objective", benchmark.objective, "--seed", String(item.case.seed)];
+    const reproduceArgv = ["simulate", project.rootDir, "--assembly", options.assembly, "--controller", options.controller, "--task", item.case.task, "--scenario", item.case.scenario, "--objective", benchmark.objective, "--seed", String(item.case.seed), ...(options.checkpointSteps === undefined ? [] : ["--checkpoint-steps", String(options.checkpointSteps)])];
     return { id: item.case.id, task: item.case.task, scenario: item.case.scenario, seed: item.case.seed, gating: item.case.gating, score: item.score.total, scoreDelta: item.score.total - (baseline.cases[index]?.score.total ?? item.score.total), metrics: item.metrics, gates, violations, violationSeverity: severity, findings: violations.map((gate) => ({ kind: "evidence" as const, code: `gate.${gate.id}`, metric: gate.metric, value: gate.value, comparator: gate.comparator, threshold: gate.threshold, margin: gate.margin })), hypotheses: diagnosticHypotheses(violations), reproduceArgv };
   });
   const ranked = [...cases].sort((left, right) => right.violationSeverity - left.violationSeverity || left.scoreDelta - right.scoreDelta || left.id.localeCompare(right.id)); const violations = cases.flatMap((item) => item.violations.map((gate) => ({ case: item.id, ...gate }))); const worst = ranked[0] ?? null;
-  const result = { benchmark: benchmark.id, lockHash: lock.lockHash, subject: { assembly: options.assembly, controller: options.controller }, baseline: { assembly: baseline.assembly, controller: baseline.controller, aggregateScore: baseline.aggregateScore }, aggregateScore: evaluation.aggregateScore, aggregateDelta: evaluation.aggregateScore - baseline.aggregateScore, status: violations.length ? "FAIL" as const : "PASS" as const, violationCount: violations.length, violations, worstCase: worst?.id ?? null, cases: ranked };
+  const result = { benchmark: benchmark.id, lockHash: lock.lockHash, subject: { assembly: options.assembly, controller: options.controller, ...(options.checkpointSteps === undefined ? {} : { policyCheckpoint: { steps: options.checkpointSteps, authority: "diagnostic-only" as const } }) }, baseline: { assembly: baseline.assembly, controller: baseline.controller, aggregateScore: baseline.aggregateScore }, aggregateScore: evaluation.aggregateScore, aggregateDelta: evaluation.aggregateScore - baseline.aggregateScore, status: violations.length ? "FAIL" as const : "PASS" as const, violationCount: violations.length, violations, worstCase: worst?.id ?? null, cases: ranked };
   const nextActions = worst ? [{ id: "reproduce-worst-case", description: `Persist the worst diagnosed case '${worst.id}' for event and trajectory inspection`, argv: worst.reproduceArgv, effect: "creates-artifact" as const }, { id: "inspect-controller", description: "Inspect the Controller interface and compatible Assemblies", argv: ["controller", "inspect", project.rootDir, "--controller", options.controller], effect: "read-only" as const }] : [];
   return success("diagnose", result, project, [], nextActions);
 }
@@ -1777,13 +2781,26 @@ export function validateResearchProposal(research: ResearchDefinition, definitio
   return proposal;
 }
 
-function builtinResearchProposal(research: ResearchDefinition, definition: ControllerDefinition, seenCandidateHashes: Set<string>): ResearchProposal | null {
+export function researchCoordinateValueKey(
+  path: string,
+  value: number,
+): string {
+  return hashJson({ path, value });
+}
+
+export function builtinResearchProposal(
+  research: ResearchDefinition,
+  definition: ControllerDefinition,
+  seenCandidateHashes: Set<string>,
+  seenCoordinateValues: Set<string> = new Set(),
+): ResearchProposal | null {
   for (const parameter of research.editable.parameters) {
     const current = researchValue(definition, parameter.path);
     for (const direction of parameter.directionOrder) {
       const sign = direction === "increase" ? 1 : -1; const raw = current + sign * parameter.step;
       const value = Math.min(parameter.maximum, Math.max(parameter.minimum, Number(raw.toFixed(12))));
       if (value === current) continue;
+      if (seenCoordinateValues.has(researchCoordinateValueKey(parameter.path, value))) continue;
       const key = parameter.path.slice("/config/".length); const strategyKey = key.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
       const proposal: ResearchProposal = { strategy: `coordinate-${strategyKey}-${direction}`, hypothesis: `${direction === "increase" ? "Increase" : "Decrease"} ${key} by one bounded step.`, expectedEffect: `Test whether ${key}=${value} improves the complete locked quadruped score.`, values: { [parameter.path]: value } };
       const candidate = applyResearchValues(definition, proposal.values); if (!seenCandidateHashes.has(hashJson(candidate))) return proposal;
@@ -1799,38 +2816,124 @@ function externalResearchProposal(command: string, input: unknown): unknown {
   try { return JSON.parse(stdout); } catch { throw new Error(`Research agent command returned invalid JSON: ${stdout.slice(0, 500)}`); }
 }
 
+// authority-source:research-judge:start
 export function researchGateReasons(objective: Awaited<ReturnType<typeof loadObjective>>, lockedBaseline: EvaluationResult, previous: EvaluationResult, candidate: EvaluationResult): string[] {
   const reasons: string[] = [];
-  for (let index = 0; index < candidate.cases.length; index++) {
-    const candidateCase = candidate.cases[index]; const previousCase = previous.cases[index]; const baselineCase = lockedBaseline.cases[index];
+  const previousCases = new Map(
+    previous.cases.map((item) => [item.case.id, item] as const),
+  );
+  const baselineCases = new Map(
+    lockedBaseline.cases.map((item) => [item.case.id, item] as const),
+  );
+  const protectedGates = new Set<ObjectiveGateId>(
+    objective.selection?.protectedGates ?? [],
+  );
+  const maximumProtectedRegression =
+    objective.selection?.maximumProtectedSeverityRegression ?? 0;
+  for (const candidateCase of candidate.cases) {
+    const previousCase = previousCases.get(candidateCase.case.id);
+    const baselineCase = baselineCases.get(candidateCase.case.id);
     if (candidateCase && candidateCase.case.gating === false) continue;
-    if (!candidateCase || !previousCase) continue;
+    if (!previousCase || !baselineCase) {
+      reasons.push(
+        `${candidateCase.case.id}: missing case-matched comparison evidence`,
+      );
+      continue;
+    }
     const previousGates = diagnosticGates(objective, previousCase, baselineCase); const candidateGates = diagnosticGates(objective, candidateCase, baselineCase);
     for (const gate of candidateGates) {
       if (!gate.enforced || gate.passed) continue;
       const previousGate = previousGates.find((item) => item.id === gate.id);
       if (previousGate?.passed) reasons.push(`${candidateCase.case.id}: ${gate.id} regressed from passing to failing`);
+      else if (
+        previousGate
+        && protectedGates.has(gate.id)
+        && gate.severity
+          > previousGate.severity + maximumProtectedRegression + 1e-9
+      ) {
+        reasons.push(
+          `${candidateCase.case.id}: protected ${gate.id} violation severity regressed ${previousGate.severity.toFixed(6)} -> ${gate.severity.toFixed(6)}`,
+        );
+      }
     }
   }
   return reasons;
 }
 
-function researchViolationSummary(objective: Awaited<ReturnType<typeof loadObjective>>, lockedBaseline: EvaluationResult, evaluation: EvaluationResult): { count: number; severity: number } {
+function researchViolationSummary(
+  objective: Awaited<ReturnType<typeof loadObjective>>,
+  lockedBaseline: EvaluationResult,
+  evaluation: EvaluationResult,
+  selectedGates?: ReadonlySet<ObjectiveGateId>,
+): { count: number; severity: number } {
   let count = 0; let severity = 0;
-  for (let index = 0; index < evaluation.cases.length; index++) {
-    const item = evaluation.cases[index]; const baseline = lockedBaseline.cases[index]; if (!item) continue;
-    for (const gate of diagnosticGates(objective, item, baseline)) if (gate.enforced && !gate.passed) { count++; severity += gate.severity; }
+  const baselineCases = new Map(
+    lockedBaseline.cases.map((item) => [item.case.id, item] as const),
+  );
+  for (const item of evaluation.cases) {
+    const baseline = baselineCases.get(item.case.id);
+    for (const gate of diagnosticGates(objective, item, baseline)) {
+      if (
+        gate.enforced
+        && !gate.passed
+        && (!selectedGates || selectedGates.has(gate.id))
+      ) {
+        count++;
+        severity += gate.severity;
+      }
+    }
   }
   return { count, severity };
 }
 
 export function researchDecision(objective: Awaited<ReturnType<typeof loadObjective>>, lockedBaseline: EvaluationResult, previous: EvaluationResult, candidate: EvaluationResult, minimumImprovement: number) {
   const gateReasons = researchGateReasons(objective, lockedBaseline, previous, candidate); const previousSummary = researchViolationSummary(objective, lockedBaseline, previous); const candidateSummary = researchViolationSummary(objective, lockedBaseline, candidate); const scoreDelta = candidate.aggregateScore - previous.aggregateScore;
+  const protectedGates = new Set<ObjectiveGateId>(
+    objective.selection?.protectedGates ?? [],
+  );
+  const previousProtectedSummary = researchViolationSummary(
+    objective,
+    lockedBaseline,
+    previous,
+    protectedGates,
+  );
+  const candidateProtectedSummary = researchViolationSummary(
+    objective,
+    lockedBaseline,
+    candidate,
+    protectedGates,
+  );
+  const protectedFeasibilityImproved =
+    candidateProtectedSummary.count < previousProtectedSummary.count;
+  const protectedSeverityImproved =
+    candidateProtectedSummary.count === previousProtectedSummary.count
+    && candidateProtectedSummary.severity
+      < previousProtectedSummary.severity - 1e-9;
+  const protectedGateImproved =
+    protectedGates.size > 0
+    && (protectedFeasibilityImproved || protectedSeverityImproved);
   const feasibilityImproved = candidateSummary.count < previousSummary.count; const sameViolationCount = candidateSummary.count === previousSummary.count; const severityImproved = sameViolationCount && candidateSummary.severity < previousSummary.severity - 1e-9; const sameSeverity = Math.abs(candidateSummary.severity - previousSummary.severity) <= 1e-9; const scoreImproved = scoreDelta >= minimumImprovement;
-  const keep = gateReasons.length === 0 && (feasibilityImproved || severityImproved || (sameViolationCount && sameSeverity && scoreImproved));
-  const selectionReason = keep ? (feasibilityImproved ? "fewer-gate-violations" as const : severityImproved ? "lower-gate-violation-severity" as const : "score-improvement-within-feasibility-tier" as const) : gateReasons.length ? "gate-regression" as const : "no-lexicographic-improvement" as const;
-  return { verdict: keep ? "KEEP" as const : "REVERT" as const, gateReasons, previousViolationCount: previousSummary.count, candidateViolationCount: candidateSummary.count, previousViolationSeverity: previousSummary.severity, candidateViolationSeverity: candidateSummary.severity, feasibilityImproved, severityImproved, scoreImproved, selectionReason };
+  const keep = gateReasons.length === 0 && (protectedGateImproved || feasibilityImproved || severityImproved || (sameViolationCount && sameSeverity && scoreImproved));
+  const selectionReason = keep ? (protectedGateImproved ? "protected-gate-improvement" as const : feasibilityImproved ? "fewer-gate-violations" as const : severityImproved ? "lower-gate-violation-severity" as const : "score-improvement-within-feasibility-tier" as const) : gateReasons.length ? "gate-regression" as const : "no-lexicographic-improvement" as const;
+  return {
+    verdict: keep ? "KEEP" as const : "REVERT" as const,
+    gateReasons,
+    previousViolationCount: previousSummary.count,
+    candidateViolationCount: candidateSummary.count,
+    previousViolationSeverity: previousSummary.severity,
+    candidateViolationSeverity: candidateSummary.severity,
+    previousProtectedViolationCount: previousProtectedSummary.count,
+    candidateProtectedViolationCount: candidateProtectedSummary.count,
+    previousProtectedViolationSeverity: previousProtectedSummary.severity,
+    candidateProtectedViolationSeverity: candidateProtectedSummary.severity,
+    feasibilityImproved,
+    severityImproved,
+    protectedGateImproved,
+    scoreImproved,
+    selectionReason,
+  };
 }
+// authority-source:research-judge:end
 
 async function atomicWriteJsonFile(path: string, value: unknown): Promise<void> {
   const temporary = `${path}.partial-${process.pid}-${Date.now()}`; await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`); await rename(temporary, path);
@@ -1879,7 +2982,23 @@ export async function researchCommand(projectDir: string, researchId: string, re
   const researchRoot = join(project.rootDir, "research-runs", research.id); await mkdir(researchRoot, { recursive: true });
   const history = [];
   for (const id of await listManifestDirectories(researchRoot)) history.push(JSON.parse(await readFile(join(researchRoot, id, "manifest.json"), "utf8")));
-  history.sort((a, b) => Number(a.sequence) - Number(b.sequence)); const seen = new Set<string>(history.flatMap((item) => item.researchHash === researchHash && item.programHash === programHash && item.benchmarkLockHash === lock.lockHash && typeof item.candidateControllerHash === "string" ? [item.candidateControllerHash] : []));
+  history.sort((a, b) => Number(a.sequence) - Number(b.sequence));
+  const activeHistory = history.filter(
+    (item) =>
+      item.researchHash === researchHash
+      && item.programHash === programHash
+      && item.benchmarkLockHash === lock.lockHash,
+  );
+  const seen = new Set<string>(activeHistory.flatMap(
+    (item) => typeof item.candidateControllerHash === "string"
+      ? [item.candidateControllerHash]
+      : [],
+  ));
+  const seenCoordinateValues = new Set<string>(activeHistory.flatMap(
+    (item) => Object.entries(item.proposal?.values ?? {}).map(
+      ([path, value]) => researchCoordinateValueKey(path, Number(value)),
+    ),
+  ));
   let sequence = history.reduce((maximum, item) => Math.max(maximum, Number(item.sequence) || 0), 0) + 1; let definition: ControllerDefinition = loaded.definition;
   const lockedBaseline = await evaluatePair(project, benchmark, benchmark.baseline.assembly, benchmark.baseline.controller); let current = await evaluatePair(project, benchmark, research.assembly, research.controller);
   const initialScore = current.aggregateScore; const experiments: any[] = []; const artifacts: Artifact[] = []; let exhausted = false;
@@ -1888,7 +3007,7 @@ export async function researchCommand(projectDir: string, researchId: string, re
   for (let iteration = 0; iteration < iterations; iteration++) {
     const beforeDefinition = definition; const previousEvaluation = current; let proposalInput: unknown;
     try {
-      proposalInput = agentCommand ? externalResearchProposal(agentCommand, { version: 1, program, research, lockHash: lock.lockHash, currentController: beforeDefinition, currentControllerHash: hashJson(beforeDefinition), currentBest: previousEvaluation, parameters: research.editable.parameters, history: history.map((item) => ({ sequence: item.sequence, score: item.score, delta: item.delta, verdict: item.verdict, strategy: item.strategy, proposal: item.proposal })) }) : builtinResearchProposal(research, beforeDefinition, seen);
+      proposalInput = agentCommand ? externalResearchProposal(agentCommand, { version: 1, program, research, lockHash: lock.lockHash, currentController: beforeDefinition, currentControllerHash: hashJson(beforeDefinition), currentBest: previousEvaluation, parameters: research.editable.parameters, history: history.map((item) => ({ sequence: item.sequence, score: item.score, delta: item.delta, verdict: item.verdict, strategy: item.strategy, proposal: item.proposal })) }) : builtinResearchProposal(research, beforeDefinition, seen, seenCoordinateValues);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error); const beforeControllerHash = hashJson(beforeDefinition);
       const experimentHash = hashJson({ researchHash, programHash, lockHash: lock.lockHash, beforeControllerHash, proposalInput: null, verdict: "CRASH", errorMessage }); const experimentId = `${String(sequence).padStart(3, "0")}-${experimentHash.slice(0, 12)}`; const artifactPath = join(researchRoot, experimentId);
@@ -1921,6 +3040,9 @@ export async function researchCommand(projectDir: string, researchId: string, re
     }
     if (!proposal || !candidateDefinition || !candidateControllerHash) throw new Error("Research proposal validation did not produce a candidate");
     seen.add(candidateControllerHash);
+    for (const [path, value] of Object.entries(proposal.values)) {
+      seenCoordinateValues.add(researchCoordinateValueKey(path, value));
+    }
     const beforeControllerHash = hashJson(beforeDefinition); const beforeFileHash = sha256(await readFile(controllerPath)); let candidate: EvaluationResult | undefined; let errorMessage: string | undefined; let decision: ReturnType<typeof researchDecision> | undefined; let gateReasons: string[] = []; let delta = 0; let verdict: "KEEP" | "REVERT" | "CRASH" = "CRASH";
     try {
       candidate = await evaluatePair(project, benchmark, research.assembly, research.controller, candidateDefinition); delta = candidate.aggregateScore - previousEvaluation.aggregateScore; decision = researchDecision(objective, lockedBaseline, previousEvaluation, candidate, research.minimumImprovement); gateReasons = decision.gateReasons; verdict = decision.verdict;

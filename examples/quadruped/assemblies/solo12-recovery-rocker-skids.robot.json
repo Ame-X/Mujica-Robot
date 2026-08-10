@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "solo12-recovery-rocker-skids",
+  "name": "Solo12-informed quadruped with recovery rockers and remote side landing pads",
+  "base": "solo12-informed",
+  "components": [
+    {"id": "body-imu", "component": "body-imu", "mount": "torso-sensor"},
+    {"id": "motion-command-input", "component": "motion-command-input", "mount": "torso-sensor"},
+    {"id": "foot-force-kit", "component": "foot-force-sensor", "mount": "foot-array"},
+    {"id": "recovery-rocker-skids", "component": "solo12-recovery-rocker-skids", "mount": "torso-payload"}
+  ]
+}

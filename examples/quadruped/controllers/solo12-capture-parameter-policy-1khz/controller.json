@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "solo12-capture-parameter-policy-1khz",
+  "name": "Diagnostic 1 kHz Solo12 capture-parameter policy",
+  "kind": "policy",
+  "policy": "solo12-capture-parameter-f06bbc7e18e6fe8d",
+  "deterministic": true,
+  "execution": {
+    "kind": "deterministic-actor-hold-v1",
+    "periodSteps": 1,
+    "phaseSteps": 0,
+    "hold": "zero-order-hold"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "id": "solo12-envelope-lateral-impact",
+  "name": "Nominal plant with a 20 N lateral impact during measured fast-trot support",
+  "friction": 0.9,
+  "payloadKg": 0,
+  "externalPush": {
+    "trigger": {
+      "kind": "measured-support",
+      "notBeforeSeconds": 6.24,
+      "timeoutSeconds": 0.5,
+      "minimumSupportingFeet": 2,
+      "contactForceThresholdNewton": 1,
+      "minimumTotalForceNewton": 10,
+      "minimumDwellSeconds": 0.01
+    },
+    "durationSeconds": 0.1,
+    "forceNewton": 20,
+    "directionXY": [0, 1]
+  },
+  "observationNoiseStd": 0,
+  "actuatorDelaySteps": 0,
+  "initialJointPositionNoiseStd": 0,
+  "initialJointVelocityNoiseStd": 0
+}

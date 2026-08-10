@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "runtimeVersion": "0.2.0",
+  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
+  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "benchmarkId": "solo12-locomotion-envelope",
+  "benchmarkHash": "32005f33a1a3ec9c86024987c66c03a1252ed914d92fd6701c45a24673c3fe67",
+  "baselineAssemblyHash": "f77b441411c25e75769489c0514eb9ec1d6075c642237b5fba79e20afb9e9a66",
+  "baselineControllerHash": "3bdd43ee5c318f8c654eb62ceb9ba7b6ebfab6acfd53bc37df21d89c56822c04",
+  "objectiveHash": "f6e0cb474dc7680294cdd262785305599cd6db941422f6acaf88ef6506da6c46",
+  "cases": [
+    {
+      "id": "nominal-envelope",
+      "taskHash": "010b736864459d7998173d37c9bc6b095115a7da433c283e15bef6fc94772355",
+      "scenarioHash": "1cff9a8334ba5b9ecc6cda259c49d4b2fb703bccb3b738e273824a138cd39cfa",
+      "seed": 3101,
+      "weight": 2
+    },
+    {
+      "id": "perturbed-reset-envelope",
+      "taskHash": "010b736864459d7998173d37c9bc6b095115a7da433c283e15bef6fc94772355",
+      "scenarioHash": "64fcfcdaa415d88a7e36050db443f967850248051a6386afd3f4e60e3a89380b",
+      "seed": 3102,
+      "weight": 1
+    },
+    {
+      "id": "degraded-envelope",
+      "taskHash": "010b736864459d7998173d37c9bc6b095115a7da433c283e15bef6fc94772355",
+      "scenarioHash": "a0490e4b305d1a358b8ff40a29277183edf3869bf5c623f22cc90f607d104975",
+      "seed": 3103,
+      "weight": 1.5
+    }
+  ],
+  "lockHash": "9ab95980a1ebdf6858f4fe84a77d761e4cf953ac68d499f7f4557879edd9bac0"
+}

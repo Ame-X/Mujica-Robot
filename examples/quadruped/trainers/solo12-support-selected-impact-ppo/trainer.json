@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-support-selected-impact-ppo",
+  "name": "Solo12 Program-selected support impact PPO",
+  "kind": "ppo",
+  "entry": "trainer.py",
+  "model": "model.py"
+}

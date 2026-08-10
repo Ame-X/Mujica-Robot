@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "solo12-capture-parameter-policy",
+  "name": "Frozen Solo12 bounded capture-parameter policy",
+  "kind": "policy",
+  "policy": "solo12-capture-parameter-289cfc6d5cc395ee",
+  "deterministic": true,
+  "execution": {
+    "kind": "deterministic-actor-hold-v1",
+    "periodSteps": 20,
+    "phaseSteps": 0,
+    "hold": "zero-order-hold"
+  }
+}

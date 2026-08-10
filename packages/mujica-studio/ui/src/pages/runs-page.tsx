@@ -55,6 +55,11 @@ export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate font-mono text-xs text-slate-200">{run.id}</span>
                     {packagedRun ? <Badge variant="success">{packagedRun.role} · playable</Badge> : <Badge variant="secondary">ledger only</Badge>}
+                    {run.policyCheckpoint ? (
+                      <Badge variant="warning">
+                        checkpoint {run.policyCheckpoint.steps} · diagnostic
+                      </Badge>
+                    ) : null}
                   </div>
                   <div className="mt-1 truncate font-mono text-[10px] text-slate-600">{run.resultHash ?? "no result hash"}</div>
                 </div>

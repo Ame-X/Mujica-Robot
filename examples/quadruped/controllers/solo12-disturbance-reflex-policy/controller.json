@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-disturbance-reflex-policy",
+  "name": "Frozen Solo12 state-triggered disturbance reflex",
+  "kind": "policy",
+  "policy": "solo12-hybrid-residual-20c82525bf46f98d",
+  "deterministic": true
+}

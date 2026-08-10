@@ -17,6 +17,10 @@ at `NO_ELIGIBLE_LANES`. Its typed `inception` contract carries the next stage
 question, reference evidence from other robot families, required capability
 artifacts, retained regression Benchmarks, development emphasis, and a
 mechanism-first boundary that explicitly withholds Training authority.
+When a verified Design Experiment Series targets that same stage, inception
+also binds its exact aggregate hash, retained mechanism, exhausted intervention
+classes, source-closure status, and derived route. The Series may refine
+prioritization; it cannot widen editable source or acceptance authority.
 
 Eligibility is not scheduling. A Work Order may expose `complete-design`,
 `controller-code`, and `rl-policy` lanes at the same time. The active Plan's
@@ -44,10 +48,13 @@ Each immutable Work Order records:
 
 - exact project, Charter hash, Review id/hash, and reviewed subject hashes;
 - ordered gating blockers with Benchmark, case, severity, hypotheses, and reproduction command;
-- eligible lanes with Research Lab definition hash, execution kind, subject, editable closure, budgets, primary and regression Benchmarks;
+- eligible lanes with Research Lab definition hash, execution kind, subject, editable closure, budgets, primary and regression Benchmarks, and explicit regression coverage;
 - exact `research run` command prefix and exact `project review` follow-up command;
 - uncovered intervention surfaces;
 - an optional next-capability inception contract when no failure lane exists;
+- within that inception, an optional verified Design Experiment Series that
+  protects the best mechanism and prevents retrying exhausted intervention
+  classes;
 - an authority-boundary statement.
 
 The content hash determines `development-work-order-<16 hex>`. `development-work-orders/current.json` points to the latest successfully written artifact but is never evidence by itself.
@@ -65,15 +72,27 @@ A Research Lab is eligible only when:
 
 Regression Benchmarks never create eligibility. They only constrain the Judge after a lane has matched its primary Benchmark.
 
+An eligible lane is not runnable until it declares every other Benchmark
+applicable to the reviewed subject as a regression. This includes a Benchmark
+that is itself still failing, because its passing cases and gates remain
+protected evidence. Each lane records `required`, `declared`, and `missing`
+coverage. Missing coverage changes the Work Order to
+`REGRESSION_COVERAGE_REQUIRED` and suppresses that lane's autonomous run
+action. A primary suite's nominal stand or forward case cannot silently stand
+in for a complete disturbance, degraded-plant, or earlier capability suite.
+
 Capability inception is a separate route from failure optimization. It is
 eligible only when design constraints pass, there are no applicable gate
 failures, no uncovered intervention surface, and a later Charter stage is
 `NOT_EVALUATED` for the selected Assembly. The first such stage after the last
 passing stage becomes the next question. A reference evidence scope can inform
-the new design but cannot confer capability. The Agent must author a Plan,
-Task, Scenarios, Objective, Assembly-compatible Benchmark, and readable
-Controller; lock the Benchmark; preserve already passing applicable
-Benchmarks; and produce a new Review before any claim or Training budget.
+the new design but cannot confer capability. The stage's authored inception
+contract determines the initial development emphasis and required artifact
+kinds. Design-critical stages can require a Design Study before a readable
+Controller probe; behavior stages can reuse a previously established
+mechanism. The Agent must satisfy that exact contract, lock the
+Assembly-compatible Benchmark, preserve already passing applicable Benchmarks,
+and produce a new Review before any claim or Training budget.
 
 Routing does not assume that design is finished when behavior work begins. A
 behavior plateau can trigger a design-reassessment Plan, but the Agent must use

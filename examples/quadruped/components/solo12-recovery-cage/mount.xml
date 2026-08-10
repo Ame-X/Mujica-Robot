@@ -1,0 +1,7 @@
+<body name="recovery-cage-body">
+  <inertial pos="0 0 0.085" mass="0.08" diaginertia="0.0017 0.0025 0.0041"/>
+  <geom name="recovery-cage-left" type="capsule" fromto="-0.225 0.175 0.085 0.225 0.175 0.085" size="0.014" mass="0" friction="0.75 0.02 0.002" rgba="0.95 0.68 0.18 1"/>
+  <geom name="recovery-cage-right" type="capsule" fromto="-0.225 -0.175 0.085 0.225 -0.175 0.085" size="0.014" mass="0" friction="0.75 0.02 0.002" rgba="0.95 0.68 0.18 1"/>
+  <geom name="recovery-cage-front" type="capsule" fromto="0.250 -0.150 0.085 0.250 0.150 0.085" size="0.014" mass="0" friction="0.75 0.02 0.002" rgba="0.95 0.68 0.18 1"/>
+  <geom name="recovery-cage-rear" type="capsule" fromto="-0.250 -0.150 0.085 -0.250 0.150 0.085" size="0.014" mass="0" friction="0.75 0.02 0.002" rgba="0.95 0.68 0.18 1"/>
+</body>

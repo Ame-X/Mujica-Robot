@@ -1,6 +1,6 @@
 # Solo12 command foundation
 
-Updated: 2026-07-28
+Updated: 2026-07-29
 
 ## Outcome
 
@@ -9,6 +9,13 @@ lateral, and yaw commands through one readable Controller. Atomic cases prove
 that each commanded direction creates measured motion; one no-reset command
 tour proves that the robot can change modes and stop again under nominal,
 delayed, and disturbed execution before learning is authorized.
+
+Qualification note (2026-07-28): the historical zero-violation acceptance below
+is suspended under the stronger phase-honest command contract. The immutable
+Runs remain valid records of what was measured, but their old aggregate gates
+did not prove useful per-phase locomotion. The current re-locked result is
+`FAIL` with 23 violations and `tour` as the worst case; see
+`phase-honest-command-evidence.md`.
 
 ## Context
 
@@ -133,3 +140,27 @@ without collision, joint-limit use, or actuator saturation.
   Order `development-work-order-b0f6f87583f1ad5a` routes a mechanism-first,
   Training-disabled self-righting capability inception while retaining all
   three Solo12 suites as regressions.
+- 2026-07-28: Suspended that command-foundation claim after per-phase signed
+  evidence showed the candidate traveled only about 0.042 m net while tracing
+  1.181 m of root path. Re-locked diagnosis reports 23 violations. This entry
+  supersedes the capability interpretation above without rewriting the
+  historical artifacts.
+- 2026-07-29: Replaced the stale longitudinal-only Benchmark baseline with the
+  trajectory Controller that actually implements planar and yaw commands, and
+  tightened the locked gates so near-stationary oscillation cannot qualify.
+  The final readable 1.3 Hz Controller passes all eight command cases: atomic
+  signed progress is 0.742–0.827, yaw progress is 0.816, and the disturbed
+  no-reset tour retains 0.729 worst-phase planar progress with 0.754 path
+  efficiency and 0.089 rad peak body tilt.
+- 2026-07-29: Added the continuous `solo12-walk-push-resume` Mission rather
+  than judging walking, impact, recovery, resumption, and stopping as isolated
+  clips. All four 20 N cardinal pushes pass without reset: stable recovery
+  takes 0.531–0.573 s, commanded progress is 0.783–0.841, worst phase progress
+  is 0.639–0.718, and peak body tilt remains 0.168–0.236 rad. The left/right
+  Studio witness is `studio-5b646e1450926861`.
+- 2026-07-29: Human-facing inspection confirmed visible displacement, lateral
+  push deflection, recovery to a balanced stance, resumed gait, and controlled
+  stopping. It also retained an honest limitation: the crawl is still crouched
+  and path-inefficient enough to look robotic, so this is a reliable teacher
+  baseline rather than a finished dynamic gait or a reason to skip later
+  residual learning.

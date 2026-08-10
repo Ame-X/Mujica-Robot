@@ -3,7 +3,7 @@
   "id": "quadruped-dry-run-identification",
   "name": "Three-episode synthetic device identification capture",
   "target": "spatial-dry-run",
-  "bundle": "hardware-88bc821d0f5f137a",
+  "bundle": "hardware-afebf03e7eb8fa3f",
   "mode": "actuate",
   "episodes": [
     {

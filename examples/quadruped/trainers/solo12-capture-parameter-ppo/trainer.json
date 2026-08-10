@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-capture-parameter-ppo",
+  "name": "Solo12 bounded capture-parameter PPO",
+  "kind": "ppo",
+  "entry": "trainer.py",
+  "model": "model.py"
+}

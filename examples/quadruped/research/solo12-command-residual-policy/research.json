@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "id": "solo12-command-residual-policy",
+  "name": "Solo12 phase-protected residual Policy research",
+  "program": "research/solo12-command-residual-policy/program.md",
+  "benchmark": "solo12-command-foundation",
+  "regressions": [
+    "solo12-disturbance-standing",
+    "solo12-readable-locomotion",
+    "solo12-locomotion-envelope",
+    "solo12-walk-push-resume",
+    "solo12-support-phase-impact-robustness"
+  ],
+  "execution": {
+    "kind": "policy",
+    "training": "solo12-command-residual",
+    "controller": "solo12-command-residual-policy",
+    "referenceController": "solo12-command-crawl",
+    "seed": 1420
+  },
+  "editable": {
+    "paths": [
+      "trainers/solo12-command-residual-ppo/**",
+      "training/solo12-command-residual.training.json",
+      "controllers/solo12-command-residual-policy/controller.json"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 2,
+    "maxWallClockSeconds": 3600,
+    "maximumTrainingSteps": 524288
+  },
+  "minimumImprovement": 0.5,
+  "promotion": "policy-revision"
+}

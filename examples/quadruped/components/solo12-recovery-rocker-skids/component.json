@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "solo12-recovery-rocker-skids",
+  "name": "Gravity-biased Solo12 recovery rockers with remote side landing pads",
+  "type": "recovery-structure",
+  "mountFragment": "mount.xml",
+  "compatibleMounts": ["payload-bay"],
+  "providesMounts": [],
+  "observations": [],
+  "actions": [],
+  "dependencies": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "physical": {
+    "centerOfMassM": [0, 0, 0.07],
+    "inertiaDiagonalKgM2": [0.0032, 0.0046, 0.0064]
+  },
+  "geometry": [
+    {"name": "rocker-skid-front-lateral-0", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-front-lateral-1", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-front-lateral-2", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-front-lateral-3", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-rear-lateral-0", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-rear-lateral-1", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-rear-lateral-2", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-rear-lateral-3", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-left-sagittal-0", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-left-sagittal-1", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-left-sagittal-2", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-left-sagittal-3", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-right-sagittal-0", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-right-sagittal-1", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-right-sagittal-2", "kind": "capsule", "collision": true},
+    {"name": "rocker-skid-right-sagittal-3", "kind": "capsule", "collision": true},
+    {"name": "recovery-landing-pad-left", "kind": "sphere", "collision": true},
+    {"name": "recovery-landing-pad-right", "kind": "sphere", "collision": true}
+  ],
+  "joints": [],
+  "actuators": [],
+  "sensors": [],
+  "massKg": 0.13,
+  "cost": 3,
+  "license": "Apache-2.0",
+  "attribution": "Original Mujica primitive-geometry recovery rocker and remote side-support hypothesis"
+}

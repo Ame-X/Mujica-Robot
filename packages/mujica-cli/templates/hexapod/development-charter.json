@@ -53,6 +53,20 @@
       "name": "Nominal gait foundation",
       "question": "Can the initial morphology survive and produce measurable commanded forward motion on a level floor?",
       "status": "active",
+      "inception": {
+        "developmentEmphasis": "design-heavy",
+        "rationale": "The demo-fixture hexapod has not yet qualified its support polygon, collision envelope, or actuator geometry as a real robot design.",
+        "requiredArtifacts": [
+          "plan",
+          "task",
+          "scenarios",
+          "objective",
+          "benchmark",
+          "design-study",
+          "readable-controller"
+        ],
+        "switchCondition": "Switch to behavior-heavy only after the morphology passes static support screening and a bounded readable gait demonstrates honest six-leg contact exchange."
+      },
       "scenarios": [
         {
           "task": "forward-walk",

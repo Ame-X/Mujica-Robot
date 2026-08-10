@@ -10,8 +10,50 @@
     "Fall recovery must be treated as an embodiment capability before Controller or RL optimization.",
     "Deep customization is required, but source history and licenses must remain traceable."
   ],
+  "discovery": {
+    "tracks": [
+      {
+        "id": "open-physical-architecture",
+        "question": "Which primary sources expose a buildable, customizable quadruped rather than only Controller code or a visual model?",
+        "evidenceKinds": ["repository", "official-documentation", "license"],
+        "evidence": ["odri-solo12-hardware", "google-barkour-vb", "mjbots-quad", "stanford-doggo"]
+      },
+      {
+        "id": "mujoco-first-simulation",
+        "question": "Which references provide traceable kinematics or a production-shaped MuJoCo model that can ground a new Runtime Assembly?",
+        "evidenceKinds": ["repository", "official-documentation", "license"],
+        "evidence": ["odri-solo12-model", "mujoco-menagerie-go2", "google-barkour-vb"]
+      },
+      {
+        "id": "fall-recovery-precedent",
+        "question": "What physical and behavioral mechanisms have actually returned a quadruped from arbitrary fallen configurations?",
+        "evidenceKinds": ["paper", "physical-demonstration", "repository"],
+        "evidence": ["anymal-robust-recovery", "dynamic-ground-self-righting-review", "stanford-doggo"]
+      },
+      {
+        "id": "whole-system-integration",
+        "question": "Which projects join mechanics, electronics, firmware, simulation, calibration, safety, and human operation closely enough to inform the complete Harness lifecycle?",
+        "evidenceKinds": ["repository", "official-documentation"],
+        "evidence": ["google-barkour-vb", "mjbots-quad", "odri-solo12-hardware"]
+      },
+      {
+        "id": "reuse-boundary",
+        "question": "Which useful assets can legally be adapted or forked, and which must remain reference-only?",
+        "evidenceKinds": ["license", "repository"],
+        "evidence": ["odri-solo12-hardware", "odri-solo12-model", "mujoco-menagerie-go2", "google-barkour-vb", "mjbots-quad", "stanford-doggo", "stanford-pupper-v1"]
+      }
+    ],
+    "stopCondition": "Stop broad discovery after every mission-critical track has at least two materially different primary references, the strongest reusable repositories have exact commits and path-level license evidence, and remaining uncertainty is named as a design or capability probe rather than hidden by another search result.",
+    "knownUnknowns": [
+      "No inspected open platform combines a fully redistributable physical design with published arbitrary-pose self-righting evidence.",
+      "Barkour's software is Apache-2.0 but its non-software materials are CC BY-NC, so a repository fork would not by itself create an unrestricted hardware baseline.",
+      "The ANYmal recovery result proves a dynamic mechanism on a 12-DoF robot but does not provide reusable hardware or policy assets for Mujica.",
+      "Solo12 range-of-motion and static contact opportunity do not establish a continuous collision-free self-righting trajectory."
+    ],
+    "refreshTriggers": ["new-capability", "structural-failure", "mission-change", "license-change", "source-staleness"]
+  },
   "inspection": {
-    "method": "Primary-source review plus shallow Git clones in a disposable directory outside the Mujica workspace.",
+    "method": "Primary-source review plus shallow Git clones in a disposable directory outside the Mujica workspace; Barkour was additionally inspected at an exact remote commit through its raw source tree after a bounded shallow transfer failed.",
     "repositories": [
       {
         "source": "odri-solo12-hardware",
@@ -30,6 +72,12 @@
         "url": "https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_go2",
         "commit": "71f066ad0be9cd271f7ed58c030243ef157af9f4",
         "paths": ["unitree_go2/LICENSE", "unitree_go2/go2.xml", "unitree_go2/README.md"]
+      },
+      {
+        "source": "google-barkour-vb",
+        "url": "https://github.com/google-deepmind/barkour_robot",
+        "commit": "e7c0f6fa5c164347b39a9a8c3ba36bab60312c9b",
+        "paths": ["LICENSE", "README.md", "docs/hardware_overview.md", "docs/barkour_rom.md", "hardware/electronics", "actuator/firmware"]
       },
       {
         "source": "mjbots-quad",
@@ -167,6 +215,44 @@
       "disposition": "simulation-reference-only"
     },
     {
+      "id": "google-barkour-vb",
+      "name": "Google DeepMind Barkour Robot vB",
+      "url": "https://github.com/google-deepmind/barkour_robot",
+      "upstreamCommit": "e7c0f6fa5c164347b39a9a8c3ba36bab60312c9b",
+      "upstreamCommitDate": "2024-07-15T09:34:44Z",
+      "kind": "integrated-open-robot",
+      "license": {
+        "status": "partial",
+        "spdx": "Apache-2.0 AND CC-BY-NC-4.0",
+        "evidence": "Root README and LICENSE: software is Apache-2.0; all other distributed materials are CC BY-NC 4.0"
+      },
+      "openness": {
+        "hardware": "partial",
+        "cad": "reference-only",
+        "electronics": "partial",
+        "software": "verified",
+        "simulation": "verified",
+        "trainedWeights": "not-inspected",
+        "documentation": "verified"
+      },
+      "inspectedAssets": [
+        "14 kg 12-DoF physical architecture with documented 9 Nm nominal and at least 18 Nm peak joint torque",
+        "joint ordering, directions, ranges, calibration, and 1 kHz EtherCAT assumptions",
+        "Altium PCBA sources, cable drawings, bill of materials, assembly guides, safety-stop hardware, embedded firmware, and host example",
+        "linked Onshape CAD plus separately licensed MuJoCo Menagerie model and MJX tutorial"
+      ],
+      "fit": [
+        "Best inspected whole-system reference for joining physical design, electronics, firmware, calibration, safety, MuJoCo, learning, and human operation.",
+        "Raises the expected evidence quality for a modern Mujica robot beyond a kinematic body and Controller."
+      ],
+      "risks": [
+        "The non-software material is non-commercial; a blind repository fork would mix reusable software with restricted design and documentation assets.",
+        "The CAD is hosted outside Git and needs its own export and attribution audit before any geometry is copied.",
+        "The published capability set demonstrates agility and manipulation but does not establish arbitrary-pose self-righting."
+      ],
+      "disposition": "integration-and-modeling-reference-only"
+    },
+    {
       "id": "mjbots-quad",
       "name": "mjbots quad",
       "url": "https://github.com/mjbots/quad",
@@ -277,6 +363,33 @@
       "disposition": "educational-control-reference-only"
     }
   ],
+  "supplementalEvidence": [
+    {
+      "id": "anymal-robust-recovery",
+      "kind": "paper",
+      "title": "Robust Recovery Controller for a Quadrupedal Robot using Deep Reinforcement Learning",
+      "url": "https://arxiv.org/abs/1901.07517",
+      "publishedAt": "2019-01-22",
+      "findings": [
+        "A 12-DoF ANYmal recovered from arbitrary fallen configurations in under five seconds with greater than 97 percent success over more than 100 falls.",
+        "The mechanism uses leg swing momentum, multiple ground interactions, self-collision avoidance, a separate stand-up behavior, and a learned behavior selector.",
+        "Gravity direction, body angular velocity, joint state, recent tracking error, and previous targets were more reliable recovery observations than globally estimated position."
+      ],
+      "reuseBoundary": "Engineering precedent only; the paper does not license ANYmal hardware, trained policies, or implementation assets for reuse."
+    },
+    {
+      "id": "dynamic-ground-self-righting-review",
+      "kind": "paper",
+      "title": "Recent progress in the physical principles of dynamic ground self-righting",
+      "url": "https://arxiv.org/abs/2402.16747",
+      "publishedAt": "2024-02-26",
+      "findings": [
+        "Ground self-righting is governed by a morphology-dependent potential-energy barrier and by the ability to create useful three-dimensional rotations.",
+        "A behavior result cannot be separated from body shape, appendage geometry, contact opportunities, and available mechanical energy."
+      ],
+      "reuseBoundary": "Scientific design guidance only; no source asset is selected or copied."
+    }
+  ],
   "decision": {
     "route": "adapt",
     "selectedSources": [
@@ -288,7 +401,9 @@
       "Solo12 is the only inspected candidate that joins a genuinely open 12-DoF physical architecture with build, actuator, electronics, calibration, range-of-motion, inertia, URDF, and mesh evidence.",
       "Three joints per leg directly address the current demo's missing lateral authority without adding an unproven waist as the first reaction.",
       "Adapting the architecture into a new Mujica Assembly keeps deep customization possible while avoiding an unnecessary fork of unrelated upstream software stacks.",
-      "Go2 supplies a current MuJoCo model-quality reference without being misrepresented as open hardware."
+      "Go2 supplies a current MuJoCo model-quality reference without being misrepresented as open hardware.",
+      "Barkour supplies the strongest whole-system lifecycle reference, but its Apache-2.0 software and CC BY-NC non-software boundary makes an unqualified fork a worse fit than a clean adaptation.",
+      "ANYmal proves that 12-DoF recovery can exist, but only a Solo12-specific dynamic mechanism probe can distinguish missing morphology authority from a missing Controller."
     ],
     "assetReuse": {
       "authorized": false,
@@ -298,7 +413,8 @@
       "No upstream source or binary asset may be copied into Mujica until a path-level attribution record is added.",
       "No GitHub fork is created by this study.",
       "No self-righting capability is inferred from range-of-motion documentation alone.",
-      "No Controller or RL budget resumes until the adapted design passes static reach/contact probes and a human visual review."
+      "No Controller or RL budget resumes until the adapted design passes static reach/contact probes and a human visual review.",
+      "Barkour non-software assets remain reference-only unless their CC BY-NC boundary is explicitly acceptable for the intended use."
     ],
     "nextDesignBrief": {
       "name": "Solo12-informed Mujica quadruped baseline",
@@ -308,6 +424,7 @@
         "Model torso, hip packaging, feet, collision geometry, and cable/joint limits rather than copying the current block body.",
         "Generate local design previews for standing, folded, supine, prone, and lateral recovery poses.",
         "Compare the adaptation against the current demo fixture using identical static reach/contact probes before any dynamic optimization.",
+        "Test whether leg swing and ground-contact transitions can reproduce the recovery mechanism reported on ANYmal before proposing an added waist or another actuator.",
         "Ask a human to review the candidate form and force paths before declaring it the project baseline."
       ],
       "exitCondition": "A checked-in Design Study shows a physically plausible 12-DoF baseline with authoritative collision-free standing and recovery contact opportunities, and human review accepts its overall form for bounded dynamic probes."

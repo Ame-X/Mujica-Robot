@@ -1,14 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "runtimeVersion": "0.2.0",
-  "runtimeSourceHash": "aae2efbb99820a86654f331dd823052def8ac27775e1b64517b8a23dde7190ed",
-  "harnessSourceHash": "20c755be988a7af1b7fe53cb58c9a35be2f5776c2cb448df9b032bdbf8f05cad",
+  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
   "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
   "benchmarkId": "integrated-resilience-mission",
   "benchmarkHash": "1a82966b315650c0de26ba255d328db380f7d552166f125915566c9da5425d93",
   "baselineAssemblyHash": "b3ebe11b4d05040e754b939c6a1fb00edbf210778da98521b5eae39ce08875ab",
   "baselineControllerHash": "06a247051ea332eaebdc2429cfb8424cf6351df0f8aba441b6001a5c64f3aa1c",
-  "objectiveHash": "6c7db464aacbcec1431d5b2320e42f184d40d5f0ac73000edfbc4d36c67ced2d",
+  "objectiveHash": "1a75c2540884cad9d9a8aa0797342d606f5b546445e3b4aba4aa6109ae64216c",
   "cases": [
     {
       "id": "impact-left-exact",
@@ -39,5 +38,5 @@
       "weight": 1
     }
   ],
-  "lockHash": "91d2b069d69ef25f163d813db283586bdc4cbb393d6b0da1cde5989d71ab41c8"
+  "lockHash": "089d5abe37b9373bcc62522fde53ef29be4f0b7f46edb67304ee89e9f3ed2f62"
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import random
 import shutil
+import sys
 import time
 from collections import deque
 from copy import deepcopy
@@ -14,14 +15,33 @@ import mujoco
 import numpy as np
 import torch
 
-from .controllers import Controller, PolicyNetwork, advance_program_residual_gate_scale, create_policy_network, load_program_controller, load_python_module, program_residual_scale_vector, transform_policy_action
-from .environment import RobotEnvironment
-from .io import atomic_directory, hardware_info, hash_file, hash_json, write_json
+from .controllers import (
+    Controller,
+    PolicyNetwork,
+    advance_program_residual_gate_scale,
+    apply_program_parameter_residual,
+    compiled_mujoco_runtime_context,
+    create_policy_network,
+    is_program_controller_residual,
+    load_program_controller,
+    load_python_module,
+    policy_observation_vector,
+    policy_actor_execution_contract,
+    program_policy_feature_contract,
+    program_residual_action_size,
+    program_residual_scale_vector,
+    transform_policy_action,
+    zero_policy_actor_output,
+)
+from .environment import RobotEnvironment, controller_motion_reference, resolved_transient_measurement
+from .io import atomic_directory, hardware_info, hash_directory, hash_file, hash_json, write_json
 
 
 QUALITY_REWARD_REFERENCES = {
     "jointAcceleration": 1000.0,
     "bodyAngularAcceleration": 100.0,
+    "jointJerk": 7500.0,
+    "bodyAngularJerk": 3000.0,
     "actionSlew": 800.0,
     "actuatorSaturation": 1.0,
     "footSlip": 1.0,
@@ -30,11 +50,32 @@ QUALITY_REWARD_REFERENCES = {
 QUALITY_REWARD_FEATURES = {
     "jointAcceleration": "jointAccelerationMeanAbsRadPerSec2",
     "bodyAngularAcceleration": "bodyAngularAccelerationMeanAbsRadPerSec2",
+    "jointJerk": "jointJerkMeanAbsRadPerSec3",
+    "bodyAngularJerk": "bodyAngularJerkMeanAbsRadPerSec3",
     "actionSlew": "actionSlewMeanAbsPerSec",
     "actuatorSaturation": "actuatorSaturationRate",
     "footSlip": "footSlipMeanMps",
     "footImpact": "footContactImpactMeanNPerSec",
 }
+
+
+def emit_training_progress(event: dict[str, Any]) -> None:
+    """Emit bounded, machine-readable progress without contaminating stdout."""
+    sys.stderr.write(
+        json.dumps(
+            {
+                "kind": "mujica.progress",
+                "operation": "train",
+                **event,
+            },
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+    sys.stderr.flush()
+
+
 DOMAIN_PARAMETER_NAMES = (
     "bodyMassScale",
     "jointDampingScale",
@@ -464,6 +505,7 @@ def mission_outcome_sample(
     domain_profile_hash: str | None,
     domain_sample: dict[str, float | int],
     global_step_start: int | None,
+    transition_objective: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create one lossless episode ledger row for training or frozen probing."""
     mission_phases = entry["task"].get("missionPhases", [])
@@ -486,6 +528,28 @@ def mission_outcome_sample(
         else None
     )
     impact = authored_lateral_impact(scenario)
+    physical_running_phases = [
+        str(phase["id"])
+        for phase in mission_phases
+        if "airborne-running-trot"
+        in phase.get("requiredCapabilities", [])
+    ]
+    transient_measurement = (
+        resolved_transient_measurement(
+            entry["task"],
+            transition_objective,
+        )
+        if "controlHz" in entry["task"]
+        else {
+            "averagingSteps": 1,
+            "holdSteps": 1,
+            "averagingSeconds": 0.0,
+            "holdSeconds": 0.0,
+        }
+    )
+    initial_mission_phase = (
+        str(mission_phases[0]["id"]) if mission_phases else None
+    )
     return {
         "episode": episode,
         "curriculum": str(entry["id"]),
@@ -497,6 +561,9 @@ def mission_outcome_sample(
         "domainSeed": domain_seed,
         "globalStepStart": global_step_start,
         "throughPhase": entry.get("throughPhase"),
+        "episodeStartPhase": entry.get("episodeStartPhase"),
+        "programWarmupSteps": 0,
+        "programWarmupSeconds": 0.0,
         "completeMissionStage": complete_mission_stage,
         "episodeEndSeconds": entry.get(
             "episodeEndSeconds", float(entry["task"]["durationSeconds"])
@@ -539,6 +606,66 @@ def mission_outcome_sample(
         "recoveryDeadlineAtSeconds": None,
         "firstProgramRecoveryAtSeconds": None,
         "firstActorAuthorityAtSeconds": None,
+        "curriculumValidation": {
+            "steps": 0,
+            "healthySteps": 0,
+            "fell": False,
+            "planarCommandSteps": 0,
+            "planarTargetDistanceM": 0.0,
+            "planarDirectedProgressM": 0.0,
+            "planarRootPathM": 0.0,
+            "yawCommandSteps": 0,
+            "yawTargetAngleRad": 0.0,
+            "yawDirectedProgressRad": 0.0,
+            "stopSteps": 0,
+            "stopRootPathM": 0.0,
+            "stopAbsoluteYawMotionRad": 0.0,
+            "transitionCount": 0,
+            "enforcedTransitionCount": 0,
+            "transientAveragingSeconds": float(
+                transient_measurement["averagingSeconds"]
+            ),
+            "transientHoldSeconds": float(
+                transient_measurement["holdSeconds"]
+            ),
+            "maximumTransitionTerminalPlanarTrackingError": 0.0,
+            "maximumTransitionTerminalYawRateTrackingError": 0.0,
+            "maximumDecelerationTerminalPlanarTrackingError": 0.0,
+            "velocityErrorSum": 0.0,
+            "bodyTiltSumRad": 0.0,
+            "maximumBodyTiltRad": 0.0,
+            "minimumSelfCollisionMarginM": None,
+            "maximumCrossTrackM": 0.0,
+            "maximumCommandedPlanarCrossTrackM": 0.0,
+            "physicalRunningPhases": {
+                phase: {
+                    "sampleCount": 0,
+                    "evidenceSampleCount": 0,
+                    "airborneSampleCount": 0,
+                    "currentAirborneSteps": 0,
+                    "maximumAirborneSteps": 0,
+                    "currentAirborneDurationSeconds": 0.0,
+                    "maximumAirborneDurationSeconds": 0.0,
+                }
+                for phase in physical_running_phases
+            },
+            "qualitySums": {
+                feature: 0.0
+                for feature in QUALITY_REWARD_FEATURES.values()
+            },
+            **(
+                {
+                    "_transitionWindowPhase": None,
+                    "_transitionWindow": [],
+                    "_transitionAveragingSteps": int(
+                        transient_measurement["averagingSteps"]
+                    ),
+                    "_initialMissionPhase": initial_mission_phase,
+                }
+                if global_step_start is None
+                else {}
+            ),
+        },
         "parameters": domain_sample,
     }
 
@@ -622,6 +749,256 @@ def record_mission_outcome_step(
     return target_satisfied
 
 
+def record_curriculum_validation_step(
+    sample: dict[str, Any],
+    info: dict[str, Any],
+    *,
+    body_tilt_rad: float,
+    control_dt: float,
+    terminated: bool,
+) -> None:
+    """Accumulate controller-agnostic physical evidence for one frozen probe.
+
+    The ledger deliberately uses Runtime facts rather than Trainer rewards.
+    This keeps checkpoint selection sensitive to actual displacement, wasted
+    root motion, cross-track error, balance, and motion quality.
+    """
+    validation = sample["curriculumValidation"]
+    target = np.asarray(
+        info.get("motionReference", info["motionCommand"]),
+        dtype=np.float64,
+    )
+    measured = np.asarray(info["measuredMotion"], dtype=np.float64)
+    step_displacement = np.asarray(
+        info["stepDisplacementXY"], dtype=np.float64
+    )
+    root_step_distance = float(np.linalg.norm(step_displacement))
+    planar_target_speed = float(np.linalg.norm(target[:2]))
+    yaw_target_rate = abs(float(target[2]))
+    mission_phase = (
+        str(info["missionPhase"])
+        if info.get("missionPhase") is not None
+        else None
+    )
+    if validation["_transitionWindowPhase"] != mission_phase:
+        validation["_transitionWindowPhase"] = mission_phase
+        validation["_transitionWindow"] = []
+    transition_window = validation["_transitionWindow"]
+    transition_window.append(measured.tolist())
+    maximum_window_steps = int(validation["_transitionAveragingSteps"])
+    if len(transition_window) > maximum_window_steps:
+        del transition_window[:-maximum_window_steps]
+
+    validation["steps"] += 1
+    validation["healthySteps"] += int(bool(info["healthy"]))
+    validation["fell"] = bool(validation["fell"] or terminated)
+    validation["velocityErrorSum"] += float(info["velocityError"])
+    validation["bodyTiltSumRad"] += float(body_tilt_rad)
+    validation["maximumBodyTiltRad"] = max(
+        float(validation["maximumBodyTiltRad"]),
+        float(body_tilt_rad),
+    )
+    self_collision_margin = info.get("minimumSelfCollisionMarginM")
+    if self_collision_margin is not None:
+        previous_margin = validation["minimumSelfCollisionMarginM"]
+        validation["minimumSelfCollisionMarginM"] = (
+            float(self_collision_margin)
+            if previous_margin is None
+            else min(float(previous_margin), float(self_collision_margin))
+        )
+
+    if planar_target_speed > 1e-9:
+        validation["planarCommandSteps"] += 1
+        validation["planarTargetDistanceM"] += planar_target_speed * control_dt
+        validation["planarDirectedProgressM"] += float(
+            info["commandedProgressDeltaM"]
+        )
+        validation["planarRootPathM"] += root_step_distance
+        validation["maximumCrossTrackM"] = max(
+            float(validation["maximumCrossTrackM"]),
+            float(info["lateralDisplacement"]),
+        )
+    if yaw_target_rate > 1e-9:
+        validation["yawCommandSteps"] += 1
+        validation["yawTargetAngleRad"] += yaw_target_rate * control_dt
+        validation["yawDirectedProgressRad"] += float(
+            np.sign(float(target[2])) * float(measured[2]) * control_dt
+        )
+    if planar_target_speed <= 1e-9 and yaw_target_rate <= 1e-9:
+        validation["stopSteps"] += 1
+        validation["stopRootPathM"] += root_step_distance
+        validation["stopAbsoluteYawMotionRad"] += (
+            abs(float(measured[2])) * control_dt
+        )
+
+    mission_transition = info.get("missionTransition")
+    if isinstance(mission_transition, dict):
+        from_phase = str(mission_transition.get("from"))
+        is_response_transition = (
+            from_phase != str(validation["_initialMissionPhase"])
+        )
+        if is_response_transition:
+            validation["transitionCount"] += 1
+        settling_enforced = (
+            is_response_transition
+            and info.get("missionIntent") not in ("disturbance", "recover")
+        )
+        if settling_enforced:
+            terminal = np.mean(
+                np.asarray(transition_window, dtype=np.float64),
+                axis=0,
+            )
+            planar_terminal_error = float(
+                np.linalg.norm(terminal[:2] - target[:2])
+            )
+            yaw_terminal_error = abs(float(terminal[2] - target[2]))
+            validation["enforcedTransitionCount"] += 1
+            if planar_target_speed > 1e-9:
+                validation[
+                    "maximumCommandedPlanarCrossTrackM"
+                ] = max(
+                    float(
+                        validation[
+                            "maximumCommandedPlanarCrossTrackM"
+                        ]
+                    ),
+                    float(info["lateralDisplacement"]),
+                )
+            validation[
+                "maximumTransitionTerminalPlanarTrackingError"
+            ] = max(
+                float(
+                    validation[
+                        "maximumTransitionTerminalPlanarTrackingError"
+                    ]
+                ),
+                planar_terminal_error,
+            )
+            validation[
+                "maximumTransitionTerminalYawRateTrackingError"
+            ] = max(
+                float(
+                    validation[
+                        "maximumTransitionTerminalYawRateTrackingError"
+                    ]
+                ),
+                yaw_terminal_error,
+            )
+            if from_phase in {"decelerate", "crawl"}:
+                validation[
+                    "maximumDecelerationTerminalPlanarTrackingError"
+                ] = max(
+                    float(
+                        validation[
+                            "maximumDecelerationTerminalPlanarTrackingError"
+                        ]
+                    ),
+                    planar_terminal_error,
+                )
+
+    running_phase = validation["physicalRunningPhases"].get(
+        str(info.get("missionPhase"))
+    )
+    if running_phase is not None:
+        running_phase["sampleCount"] += 1
+        airborne = info.get("allFeetAirborne")
+        if airborne is not None:
+            running_phase["evidenceSampleCount"] += 1
+        if airborne is True:
+            running_phase["airborneSampleCount"] += 1
+            running_phase["currentAirborneSteps"] += 1
+            running_phase["currentAirborneDurationSeconds"] += control_dt
+            running_phase["maximumAirborneSteps"] = max(
+                int(running_phase["maximumAirborneSteps"]),
+                int(running_phase["currentAirborneSteps"]),
+            )
+            running_phase["maximumAirborneDurationSeconds"] = max(
+                float(running_phase["maximumAirborneDurationSeconds"]),
+                float(running_phase["currentAirborneDurationSeconds"]),
+            )
+        else:
+            running_phase["currentAirborneSteps"] = 0
+            running_phase["currentAirborneDurationSeconds"] = 0.0
+
+    quality = info.get("motionQuality", {})
+    for feature in QUALITY_REWARD_FEATURES.values():
+        validation["qualitySums"][feature] += float(quality.get(feature, 0.0))
+
+
+def finalize_curriculum_validation_sample(sample: dict[str, Any]) -> None:
+    """Publish normalized, comparable evidence for one frozen-policy episode."""
+    validation = sample["curriculumValidation"]
+    steps = max(int(validation["steps"]), 1)
+    planar_target = float(validation["planarTargetDistanceM"])
+    yaw_target = float(validation["yawTargetAngleRad"])
+    planar_path = float(validation["planarRootPathM"])
+    task_progress_components = []
+    planar_progress_ratio = (
+        float(validation["planarDirectedProgressM"]) / planar_target
+        if planar_target > 1e-9
+        else None
+    )
+    yaw_progress_ratio = (
+        float(validation["yawDirectedProgressRad"]) / yaw_target
+        if yaw_target > 1e-9
+        else None
+    )
+    if planar_progress_ratio is not None:
+        task_progress_components.append(planar_progress_ratio)
+    if yaw_progress_ratio is not None:
+        task_progress_components.append(yaw_progress_ratio)
+    running_phases = validation["physicalRunningPhases"]
+    running_durations = [
+        float(phase["maximumAirborneDurationSeconds"])
+        for phase in running_phases.values()
+    ]
+    validation.update({
+        "survivalRate": float(validation["healthySteps"]) / steps,
+        "planarProgressRatio": planar_progress_ratio,
+        "yawProgressRatio": yaw_progress_ratio,
+        "taskProgressRatio": (
+            float(np.mean(task_progress_components))
+            if task_progress_components
+            else 0.0
+        ),
+        "directedPathEfficiency": (
+            float(validation["planarDirectedProgressM"]) / planar_path
+            if planar_path > 1e-9
+            else None
+        ),
+        "meanVelocityError": float(validation["velocityErrorSum"]) / steps,
+        "meanBodyTiltRad": float(validation["bodyTiltSumRad"]) / steps,
+        "physicalRunningPhaseCount": len(running_phases),
+        "physicalRunningEvidenceAvailable": bool(
+            running_phases
+            and all(
+                int(phase["sampleCount"]) > 0
+                and int(phase["evidenceSampleCount"])
+                == int(phase["sampleCount"])
+                for phase in running_phases.values()
+            )
+        ),
+        "physicalRunningAirbornePhaseCount": sum(
+            int(int(phase["maximumAirborneSteps"]) > 0)
+            for phase in running_phases.values()
+        ),
+        "minimumPhysicalRunningMaximumAirborneDurationSeconds": (
+            min(running_durations) if running_durations else 0.0
+        ),
+        "maximumPhysicalRunningMaximumAirborneDurationSeconds": (
+            max(running_durations) if running_durations else 0.0
+        ),
+        "qualityMeans": {
+            feature: float(total) / steps
+            for feature, total in validation["qualitySums"].items()
+        },
+    })
+    validation.pop("_transitionWindowPhase", None)
+    validation.pop("_transitionWindow", None)
+    validation.pop("_transitionAveragingSteps", None)
+    validation.pop("_initialMissionPhase", None)
+
+
 def quality_reward_penalty(info: dict[str, Any], weights: dict[str, Any] | None) -> tuple[float, dict[str, float]]:
     quality = info.get("motionQuality", {})
     terms = {
@@ -629,6 +1006,21 @@ def quality_reward_penalty(info: dict[str, Any], weights: dict[str, Any] | None)
         for name, reference in QUALITY_REWARD_REFERENCES.items()
         for feature in [QUALITY_REWARD_FEATURES[name]]
     }
+    clearance = (weights or {}).get("selfCollisionClearance")
+    margin = info.get("minimumSelfCollisionMarginM")
+    if clearance is not None and margin is not None:
+        minimum_margin = float(clearance["minimumMarginM"])
+        signed_margin = float(margin)
+        terms["selfCollisionClearance"] = (
+            float(clearance["weight"])
+            * max(0.0, minimum_margin - signed_margin)
+            / minimum_margin
+            + float(clearance.get("penetrationWeight", 0.0))
+            * max(0.0, -signed_margin)
+            / minimum_margin
+        )
+    else:
+        terms["selfCollisionClearance"] = 0.0
     return float(sum(terms.values())), terms
 
 
@@ -640,29 +1032,104 @@ def mission_reward_bonus(
     terms = {
         "commandProgress": 0.0,
         "velocityTracking": 0.0,
+        "decelerationTracking": 0.0,
+        "transitionTracking": 0.0,
+        "yawTracking": 0.0,
+        "crossTrackPenalty": 0.0,
+        "bodyTiltPenalty": 0.0,
         "stopStability": 0.0,
+        "airborneRunning": 0.0,
         "recoverySuccess": 0.0,
         "recoveryRelapsePenalty": 0.0,
         "phaseTimeoutPenalty": 0.0,
         "timeoutFreeCompletion": 0.0,
     }
-    if not weights or info.get("missionPhase") is None:
+    if not weights:
         return 0.0, terms
     if actor_authority > 0.0:
-        target = np.asarray(info.get("motionCommand", np.zeros(3)), dtype=np.float64)
+        target = np.asarray(
+            info.get(
+                "motionReference",
+                info.get("motionCommand", np.zeros(3)),
+            ),
+            dtype=np.float64,
+        )
         target_speed = float(np.linalg.norm(target[:2]))
         intent = info.get("missionIntent")
+        mission_phase = str(info.get("missionPhase") or "")
+        planar_velocity_error = float(
+            info.get("planarVelocityError", 0.0)
+        )
+        yaw_rate_error = float(info.get("yawRateError", 0.0))
+        lateral_displacement = float(
+            info.get("lateralDisplacement", 0.0)
+        )
+        body_tilt_rad = float(info.get("bodyTiltRad", 0.0))
+        terms["yawTracking"] = float(
+            weights.get("yawTracking", 0.0)
+        ) * float(np.exp(-20.0 * yaw_rate_error * yaw_rate_error))
+        terms["crossTrackPenalty"] = -float(
+            weights.get("crossTrackPenalty", 0.0)
+        ) * float(
+            np.clip((lateral_displacement / 0.08) ** 2, 0.0, 4.0)
+        )
+        terms["bodyTiltPenalty"] = -float(
+            weights.get("bodyTiltPenalty", 0.0)
+        ) * float(np.clip((body_tilt_rad / 0.35) ** 2, 0.0, 4.0))
+        if mission_phase in {"decelerate", "crawl"}:
+            terms["decelerationTracking"] = float(
+                weights.get("decelerationTracking", 0.0)
+            ) * float(
+                np.exp(
+                    -200.0
+                    * planar_velocity_error
+                    * planar_velocity_error
+                )
+            )
         if target_speed > 1e-9 and intent not in ("disturbance", "recover", "stop"):
             terms["commandProgress"] = float(weights.get("commandProgress", 0.0)) * float(info.get("normalizedProgressRate", 0.0))
             velocity_error = float(info.get("velocityError", 0.0))
             terms["velocityTracking"] = float(weights.get("velocityTracking", 0.0)) * float(np.exp(-10.0 * velocity_error * velocity_error))
-        elif intent == "stop":
+            airborne_running = weights.get("airborneRunning")
+            if (
+                isinstance(airborne_running, dict)
+                and target_speed
+                >= float(airborne_running["minimumCommandSpeedMps"])
+                and info.get("allFeetAirborne") is True
+            ):
+                terms["airborneRunning"] = (
+                    float(airborne_running["weight"])
+                    * float(np.exp(-10.0 * velocity_error * velocity_error))
+                    * float(np.clip(info.get("upright", 0.0), 0.0, 1.0))
+                )
+        elif (
+            abs(float(target[2])) > 1e-9
+            and intent not in ("disturbance", "recover", "stop")
+        ):
+            velocity_error = float(info.get("velocityError", 0.0))
+            terms["velocityTracking"] = float(
+                weights.get("velocityTracking", 0.0)
+            ) * float(np.exp(-10.0 * velocity_error * velocity_error))
+        elif intent not in ("disturbance", "recover"):
             velocity_error = float(info.get("velocityError", 0.0))
             terms["stopStability"] = float(weights.get("stopStability", 0.0)) * float(np.exp(-10.0 * velocity_error * velocity_error))
     if info.get("recoveryRelapseEntered") is True:
         terms["recoveryRelapsePenalty"] = -float(weights.get("recoveryRelapsePenalty", 0.0))
     transition = info.get("missionTransition")
     if isinstance(transition, dict):
+        if (
+            actor_authority > 0.0
+            and str(transition.get("from")) in {"decelerate", "crawl"}
+        ):
+            terms["transitionTracking"] = float(
+                weights.get("transitionTracking", 0.0)
+            ) * float(
+                np.exp(
+                    -200.0
+                    * float(info.get("planarVelocityError", 0.0))
+                    * float(info.get("planarVelocityError", 0.0))
+                )
+            )
         if transition.get("condition") == "recovery-stable" and transition.get("conditionMet") is True:
             terms["recoverySuccess"] = float(weights.get("recoverySuccess", 0.0))
         if transition.get("timedOut") is True:
@@ -691,11 +1158,16 @@ def recovery_reward_bonus(
         "taskTargetProgress": 0.0,
         "taskTargetEntry": 0.0,
     }
+    allowed_modes = (
+        weights.get("allowedProgramModes", ["recovery"])
+        if weights
+        else ["recovery"]
+    )
     if (
         not weights
         or actor_authority <= 0.0
         or not isinstance(telemetry, dict)
-        or telemetry.get("mode") != "recovery"
+        or telemetry.get("mode") not in allowed_modes
     ):
         return 0.0, terms
     values = {
@@ -988,19 +1460,44 @@ def compile_bilateral_symmetry(
 
 
 class RunningNormalizer:
-    def __init__(self, size: int):
+    def __init__(
+        self,
+        size: int,
+        identity_indices: np.ndarray | None = None,
+    ):
         self.count = 1e-4
         self.mean = np.zeros(size, dtype=np.float64)
         self.m2 = np.ones(size, dtype=np.float64) * 1e-4
+        self.identity_indices = (
+            np.asarray(identity_indices, dtype=np.int64)
+            if identity_indices is not None
+            else np.asarray([], dtype=np.int64)
+        )
+        if (
+            self.identity_indices.ndim != 1
+            or np.any(self.identity_indices < 0)
+            or np.any(self.identity_indices >= size)
+            or len(np.unique(self.identity_indices))
+            != len(self.identity_indices)
+        ):
+            raise RuntimeError("Normalizer identity indices violate Observation ABI")
+        self._restore_identity_channels()
 
     @property
     def variance(self) -> np.ndarray: return np.maximum(self.m2 / self.count, 1e-6)
+
+    def _restore_identity_channels(self) -> None:
+        if self.identity_indices.size == 0:
+            return
+        self.mean[self.identity_indices] = 0.0
+        self.m2[self.identity_indices] = self.count
 
     def update(self, value: np.ndarray) -> None:
         self.count += 1.0
         delta = value - self.mean
         self.mean += delta / self.count
         self.m2 += delta * (value - self.mean)
+        self._restore_identity_channels()
 
     def normalize(self, value: np.ndarray) -> np.ndarray: return ((value - self.mean) / np.sqrt(self.variance + 1e-8)).astype(np.float32)
 
@@ -1010,9 +1507,154 @@ def effective_action_transform(base: dict[str, Any] | None, config: dict[str, An
     if "residualScale" in config:
         if transform is None:
             raise RuntimeError("Training residualScale requires a Trainer action transform")
+        if (
+            transform.get("kind")
+            == "program-controller-parameter-residual"
+        ):
+            raise RuntimeError(
+                "Parameter residual authority is declared per named parameter; "
+                "Training residualScale is not supported"
+            )
         transform["residualScale"] = float(config["residualScale"])
         transform.pop("residualScaleByAction", None)
     return transform
+
+
+def apply_program_residual_training_action(
+    transform: dict[str, Any],
+    program_prior: Controller,
+    raw_action: np.ndarray,
+    observation: dict[str, np.ndarray],
+    time_seconds: float,
+    previous_gate_scale: float,
+    elapsed_seconds: float,
+    runtime_state: dict[str, float],
+    previous_applied_residual: np.ndarray | None = None,
+) -> tuple[np.ndarray, float, dict[str, Any] | None, np.ndarray]:
+    """Execute one typed Program residual without bypassing Program structure."""
+    runtime_state_setter = getattr(
+        program_prior, "set_runtime_state", None
+    )
+    if callable(runtime_state_setter):
+        runtime_state_setter(runtime_state)
+    parameter_residual = (
+        transform.get("kind")
+        == "program-controller-parameter-residual"
+    )
+    if parameter_residual:
+        gate_scale, _ = advance_program_residual_gate_scale(
+            transform,
+            program_prior,
+            observation,
+            previous_gate_scale,
+            elapsed_seconds,
+            runtime_state,
+        )
+        applied = apply_program_parameter_residual(
+            transform,
+            program_prior,
+            raw_action,
+            gate_scale,
+            previous_applied_residual,
+            elapsed_seconds,
+        )
+        action = program_prior.act(observation, time_seconds)
+    else:
+        action = program_prior.act(observation, time_seconds)
+        gate_scale, _ = advance_program_residual_gate_scale(
+            transform,
+            program_prior,
+            observation,
+            previous_gate_scale,
+            elapsed_seconds,
+            runtime_state,
+        )
+        applied = (
+            gate_scale
+            * program_residual_scale_vector(transform, raw_action.size)
+            * raw_action
+        )
+        action = action + applied
+    telemetry_provider = getattr(program_prior, "telemetry", None)
+    telemetry = (
+        telemetry_provider()
+        if callable(telemetry_provider)
+        else None
+    )
+    if not isinstance(telemetry, dict):
+        telemetry = None
+    return action, gate_scale, telemetry, applied
+
+
+def warmup_program_prior_to_mission_phase(
+    environment: RobotEnvironment,
+    program_prior: Controller,
+    observation: dict[str, np.ndarray],
+    target_phase: str,
+    lows: np.ndarray,
+    highs: np.ndarray,
+) -> tuple[dict[str, np.ndarray], int]:
+    """Reach one causal Mission event under the unmodified Program prior.
+
+    Warmup advances the complete plant, Task state machine, Program state, and
+    disturbance clock. It contributes no learning transitions. Deterministic
+    checkpoint probes deliberately do not call this helper and still replay
+    the full Mission from reset.
+    """
+    phase_ids = {
+        str(phase["id"])
+        for phase in environment.task.get("missionPhases", [])
+    }
+    if target_phase not in phase_ids:
+        raise RuntimeError(
+            f"Event-centered Training names unknown Mission phase "
+            f"'{target_phase}'"
+        )
+    maximum_steps = max(
+        1,
+        int(
+            np.ceil(
+                float(environment.task["durationSeconds"])
+                / environment.control_dt
+            )
+        ),
+    )
+    warmup_steps = 0
+    while True:
+        phase = environment.mission_phase()
+        if phase is not None and str(phase["id"]) == target_phase:
+            return observation, warmup_steps
+        if warmup_steps >= maximum_steps:
+            raise RuntimeError(
+                f"Event-centered Training could not reach Mission phase "
+                f"'{target_phase}'"
+            )
+        runtime_state_setter = getattr(
+            program_prior, "set_runtime_state", None
+        )
+        if callable(runtime_state_setter):
+            runtime_state_setter(environment.runtime_state())
+        action = program_prior.act(
+            {name: value.copy() for name, value in observation.items()},
+            float(environment.data.time),
+        )
+        telemetry_provider = getattr(program_prior, "telemetry", None)
+        telemetry = (
+            telemetry_provider()
+            if callable(telemetry_provider)
+            else None
+        )
+        result = environment.step(
+            np.clip(action, lows, highs),
+            motion_reference=controller_motion_reference(telemetry),
+        )
+        observation = result.observation
+        warmup_steps += 1
+        if result.terminated or result.truncated:
+            raise RuntimeError(
+                f"Event-centered Training episode ended before Mission "
+                f"phase '{target_phase}'"
+            )
 
 
 def select_curriculum_index(
@@ -1087,6 +1729,9 @@ def run_deterministic_mission_probe(
     lows: np.ndarray,
     highs: np.ndarray,
     seed: int,
+    actor_execution: dict[str, Any] | None = None,
+    policy_observation_contract: dict[str, Any] | None = None,
+    probes_per_scenario: int = 1,
     active_observation_sink: list[np.ndarray] | None = None,
     active_reference_sink: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -1098,163 +1743,213 @@ def run_deterministic_mission_probe(
     samples: list[dict[str, Any]] = []
     probe_index = 0
     maximum_absolute_raw_actor_mean = 0.0
+    execution = policy_actor_execution_contract(actor_execution)
+    actor_period_steps = int(execution["periodSteps"])
+    total_actor_inference_count = 0
+    total_actor_held_step_count = 0
     network.eval()
     for curriculum_index, entry in enumerate(curriculum):
         for scenario in entry["scenarios"]:
-            probe_index += 1
-            environment_seed = seed + 30_000_000 + probe_index
-            domain_seed = seed + 40_000_000 + probe_index
-            effective_domain_profile = (
-                entry.get("domainProfile") or request.get("domainProfile")
-            )
-            domain_sample = sample_domain_profile(
-                effective_domain_profile, domain_seed
-            )
-            sample = mission_outcome_sample(
-                episode=probe_index,
-                curriculum_index=curriculum_index,
-                entry=entry,
-                scenario=scenario,
-                environment_seed=environment_seed,
-                domain_seed=domain_seed,
-                domain_profile=effective_domain_profile,
-                domain_profile_hash=entry.get("domainProfileHash")
-                or request.get("domainProfileHash"),
-                domain_sample=domain_sample,
-                global_step_start=None,
-            )
-            environment = RobotEnvironment(
-                Path(request["modelPath"]),
-                request["compiled"],
-                entry["task"],
-                scenario,
-                environment_seed,
-                domain_sample,
-                entry.get("episodeEndSeconds"),
-                entry.get("episodeEndPhase"),
-            )
-            program_prior: Controller | None = None
-            if (
-                action_transform
-                and action_transform.get("kind") == "program-controller-residual"
-            ):
-                program_prior = load_program_controller(
-                    Path(request["priorControllerRoot"]),
-                    request["priorController"],
+            for probe_repeat in range(probes_per_scenario):
+                probe_index += 1
+                environment_seed = seed + 30_000_000 + probe_index
+                domain_seed = seed + 40_000_000 + probe_index
+                effective_domain_profile = (
+                    entry.get("domainProfile") or request.get("domainProfile")
                 )
-                program_prior.reset(environment_seed)
-            observation_map = environment.reset()
-            observation = environment.vector(observation_map)
-            previous_target_satisfied = environment.recovery_target_satisfied()
-            residual_gate_scale_state = 0.0
-            while True:
-                normalized = normalizer.normalize(observation)
-                with torch.no_grad():
-                    mean, _, _ = network(
-                        torch.from_numpy(normalized).unsqueeze(0)
-                    )
-                raw_action = mean[0].numpy()
-                maximum_absolute_raw_actor_mean = max(
-                    maximum_absolute_raw_actor_mean,
-                    float(np.max(np.abs(raw_action))),
+                domain_sample = sample_domain_profile(
+                    effective_domain_profile, domain_seed
                 )
-                reference_gate_scale = 1.0
-                prior_telemetry: dict[str, Any] | None = None
-                if (
-                    action_transform
-                    and action_transform.get("kind")
-                    == "program-controller-residual"
-                ):
-                    if program_prior is None or residual_scale_vector is None:
-                        raise RuntimeError(
-                            "Program residual deterministic probe has no prior"
-                        )
-                    prior_action = program_prior.act(
-                        observation_map, float(environment.data.time)
-                    )
-                    telemetry_provider = getattr(program_prior, "telemetry", None)
-                    prior_telemetry = (
-                        telemetry_provider()
-                        if telemetry_provider is not None
-                        else None
-                    )
-                    if not isinstance(prior_telemetry, dict):
-                        prior_telemetry = None
-                    residual_gate_scale, _ = advance_program_residual_gate_scale(
-                        action_transform,
-                        program_prior,
-                        observation_map,
-                        residual_gate_scale_state,
-                        environment.control_dt,
-                        environment.runtime_state(),
-                    )
-                    residual_gate_scale_state = residual_gate_scale
-                    reference_gate_scale = residual_gate_scale
-                    transformed = (
-                        prior_action
-                        + residual_gate_scale
-                        * residual_scale_vector
-                        * raw_action
-                    )
-                    actor_authority = residual_gate_scale * float(
-                        np.max(residual_scale_vector)
-                    )
-                else:
-                    transformed = transform_policy_action(
-                        raw_action,
-                        observation_map,
-                        action_transform,
-                        float(environment.data.time),
-                    )
-                    actor_authority = 1.0
-                if (
-                    active_observation_sink is not None
-                    and actor_authority > 0.0
-                ):
-                    active_observation_sink.append(normalized.copy())
-                result = environment.step(np.clip(transformed, lows, highs))
-                if (
-                    active_reference_sink is not None
-                    and actor_authority > 0.0
-                ):
-                    active_reference_sink.append({
-                        "observation": observation.copy(),
-                        "gateScale": float(reference_gate_scale),
-                        "curriculum": str(entry["id"]),
-                        "scenario": str(scenario["id"]),
-                        "completeMissionStage": bool(
-                            sample.get("completeMissionStage")
+                sample = mission_outcome_sample(
+                    episode=probe_index,
+                    curriculum_index=curriculum_index,
+                    entry=entry,
+                    scenario=scenario,
+                    environment_seed=environment_seed,
+                    domain_seed=domain_seed,
+                    domain_profile=effective_domain_profile,
+                    domain_profile_hash=entry.get("domainProfileHash")
+                    or request.get("domainProfileHash"),
+                    domain_sample=domain_sample,
+                    global_step_start=None,
+                    transition_objective=request.get(
+                        "promotionObjective"
+                    ),
+                )
+                sample["probeRepeat"] = probe_repeat
+                environment = RobotEnvironment(
+                    Path(request["modelPath"]),
+                    request["compiled"],
+                    entry["task"],
+                    scenario,
+                    environment_seed,
+                    domain_sample,
+                    entry.get("episodeEndSeconds"),
+                    entry.get("episodeEndPhase"),
+                )
+                program_prior: Controller | None = None
+                if is_program_controller_residual(action_transform):
+                    program_prior = load_program_controller(
+                        Path(request["priorControllerRoot"]),
+                        request["priorController"],
+                        compiled_mujoco_runtime_context(
+                            Path(request["modelPath"]),
+                            request["compiled"],
                         ),
-                        "missionPhase": result.info.get("missionPhase"),
-                    })
-                sample["steps"] += 1
-                sample["activePolicySteps"] += int(actor_authority > 0.0)
-                sample["actorAuthoritySum"] += actor_authority
-                previous_target_satisfied = record_mission_outcome_step(
-                    sample,
-                    result.info,
-                    actor_authority,
-                    previous_target_satisfied,
-                    time_seconds=float(environment.data.time),
-                    program_telemetry=prior_telemetry,
+                    )
+                    program_prior.reset(environment_seed)
+                observation_map = environment.reset()
+                observation = policy_observation_vector(
+                    observation_map,
+                    request["compiled"]["observationContract"]["channels"],
+                    program_prior,
+                    policy_observation_contract,
                 )
-                observation_map = result.observation
-                observation = environment.vector(observation_map)
-                if result.terminated or result.truncated:
-                    sample["completed"] = True
-                    sample["observedDurationSeconds"] = float(
-                        environment.data.time
+                previous_target_satisfied = environment.recovery_target_satisfied()
+                residual_gate_scale_state = 0.0
+                previous_applied_residual_state: (
+                    np.ndarray | None
+                ) = None
+                actor_step = 0
+                raw_action: np.ndarray | None = None
+                actor_inference_count = 0
+                actor_held_step_count = 0
+                while True:
+                    normalized = normalizer.normalize(observation)
+                    actor_due = actor_step % actor_period_steps == 0
+                    if actor_due:
+                        with torch.no_grad():
+                            mean, _, _ = network(
+                                torch.from_numpy(normalized).unsqueeze(0)
+                            )
+                        raw_action = mean[0].numpy().copy()
+                        actor_inference_count += 1
+                        total_actor_inference_count += 1
+                        maximum_absolute_raw_actor_mean = max(
+                            maximum_absolute_raw_actor_mean,
+                            float(np.max(np.abs(raw_action))),
+                        )
+                    elif raw_action is None:
+                        raise RuntimeError(
+                            "Deterministic actor hold has no step-zero "
+                            "inference result"
+                        )
+                    else:
+                        actor_held_step_count += 1
+                        total_actor_held_step_count += 1
+                    reference_gate_scale = 1.0
+                    prior_telemetry: dict[str, Any] | None = None
+                    if is_program_controller_residual(action_transform):
+                        if program_prior is None or residual_scale_vector is None:
+                            raise RuntimeError(
+                                "Program residual deterministic probe has no prior"
+                            )
+                        (
+                            transformed,
+                            residual_gate_scale,
+                            prior_telemetry,
+                            applied_residual,
+                        ) = apply_program_residual_training_action(
+                            action_transform,
+                            program_prior,
+                            raw_action,
+                            observation_map,
+                            float(environment.data.time),
+                            residual_gate_scale_state,
+                            environment.control_dt,
+                            environment.runtime_state(),
+                            previous_applied_residual_state,
+                        )
+                        residual_gate_scale_state = residual_gate_scale
+                        previous_applied_residual_state = (
+                            applied_residual.copy()
+                        )
+                        reference_gate_scale = residual_gate_scale
+                        actor_authority = residual_gate_scale * float(
+                            np.max(residual_scale_vector)
+                        )
+                    else:
+                        transformed = transform_policy_action(
+                            raw_action,
+                            observation_map,
+                            action_transform,
+                            float(environment.data.time),
+                        )
+                        actor_authority = 1.0
+                    if (
+                        active_observation_sink is not None
+                        and actor_authority > 0.0
+                        and actor_due
+                    ):
+                        active_observation_sink.append(normalized.copy())
+                    result = environment.step(
+                        np.clip(transformed, lows, highs),
+                        motion_reference=controller_motion_reference(
+                            prior_telemetry
+                        ),
                     )
-                    sample["missionCompleted"] = bool(
-                        environment.mission_completed
+                    if (
+                        active_reference_sink is not None
+                        and actor_authority > 0.0
+                        and actor_due
+                    ):
+                        active_reference_sink.append({
+                            "observation": observation.copy(),
+                            "gateScale": float(reference_gate_scale),
+                            "curriculum": str(entry["id"]),
+                            "scenario": str(scenario["id"]),
+                            "completeMissionStage": bool(
+                                sample.get("completeMissionStage")
+                            ),
+                            "missionPhase": result.info.get("missionPhase"),
+                        })
+                    sample["steps"] += 1
+                    sample["activePolicySteps"] += int(actor_authority > 0.0)
+                    sample["actorAuthoritySum"] += actor_authority
+                    actor_step += 1
+                    record_curriculum_validation_step(
+                        sample,
+                        result.info,
+                        body_tilt_rad=environment.body_tilt(),
+                        control_dt=environment.control_dt,
+                        terminated=result.terminated,
                     )
-                    sample["missionPrefixCompleted"] = bool(
-                        environment.mission_prefix_completed
+                    previous_target_satisfied = record_mission_outcome_step(
+                        sample,
+                        result.info,
+                        actor_authority,
+                        previous_target_satisfied,
+                        time_seconds=float(environment.data.time),
+                        program_telemetry=prior_telemetry,
                     )
-                    break
-            samples.append(sample)
+                    observation_map = result.observation
+                    observation = policy_observation_vector(
+                        observation_map,
+                        request["compiled"]["observationContract"]["channels"],
+                        program_prior,
+                        policy_observation_contract,
+                    )
+                    if result.terminated or result.truncated:
+                        sample["completed"] = True
+                        sample["observedDurationSeconds"] = float(
+                            environment.data.time
+                        )
+                        sample["missionCompleted"] = bool(
+                            environment.mission_completed
+                        )
+                        sample["missionPrefixCompleted"] = bool(
+                            environment.mission_prefix_completed
+                        )
+                        break
+                sample["actorInferenceCount"] = actor_inference_count
+                sample["actorHeldStepCount"] = actor_held_step_count
+                finalize_curriculum_validation_sample(sample)
+                samples.append(sample)
     return {
         "actionMode": "deterministic-actor-mean",
+        "actorExecution": execution,
+        "actorInferenceCount": total_actor_inference_count,
+        "actorHeldStepCount": total_actor_held_step_count,
         "trainingBudgetCharged": False,
         "maximumAbsoluteRawActorMean": maximum_absolute_raw_actor_mean,
         "episodes": samples,
@@ -1352,6 +2047,645 @@ def deterministic_checkpoint_rank(
     return rank
 
 
+def deterministic_curriculum_checkpoint_rank(
+    probe: dict[str, Any],
+) -> dict[str, Any]:
+    """Rank a frozen actor by absolute mixed-curriculum physical outcomes.
+
+    This is validation evidence, not a Benchmark score. The comparison is
+    deliberately lexicographic: staying alive and making worst-case directed
+    progress precede average progress, path efficiency, tracking, and motion
+    quality. That prevents a high-reward but immaterial final PPO update from
+    winning merely because it was trained last.
+    """
+    episodes = list(probe.get("episodes", []))
+    if not episodes:
+        raise RuntimeError(
+            "Deterministic curriculum checkpoint selection requires probe episodes"
+        )
+    validations = [sample["curriculumValidation"] for sample in episodes]
+    physical_running = [
+        item for item in validations
+        if int(item.get("physicalRunningPhaseCount", 0)) > 0
+    ]
+    planar = [
+        item for item in validations
+        if item["planarProgressRatio"] is not None
+    ]
+    yaw = [
+        item for item in validations
+        if item["yawProgressRatio"] is not None
+    ]
+    path = [
+        item for item in validations
+        if item["directedPathEfficiency"] is not None
+    ]
+
+    def minimum(items: list[dict[str, Any]], field: str) -> float:
+        return min(float(item[field]) for item in items) if items else 0.0
+
+    def mean(items: list[dict[str, Any]], field: str) -> float:
+        return (
+            float(np.mean([float(item[field]) for item in items]))
+            if items
+            else 0.0
+        )
+
+    quality_fields = tuple(QUALITY_REWARD_FEATURES.values())
+    quality_means = {
+        field: float(np.mean([
+            float(item["qualityMeans"].get(field, 0.0))
+            for item in validations
+        ]))
+        for field in quality_fields
+    }
+    maximum_quality_means = {
+        field: max(
+            (
+                float(item["qualityMeans"].get(field, 0.0))
+                for item in validations
+            ),
+            default=0.0,
+        )
+        for field in quality_fields
+    }
+    case_outcomes = sorted(
+        [
+            {
+                "curriculum": str(sample["curriculum"]),
+                "scenario": str(sample["scenario"]),
+                "probeRepeat": int(sample.get("probeRepeat", 0)),
+                "fell": bool(validation["fell"]),
+                "survivalRate": float(validation["survivalRate"]),
+                "taskProgressRatio": float(
+                    validation["taskProgressRatio"]
+                ),
+                "planarProgressRatio": (
+                    float(validation["planarProgressRatio"])
+                    if validation["planarProgressRatio"] is not None
+                    else None
+                ),
+                "yawProgressRatio": (
+                    float(validation["yawProgressRatio"])
+                    if validation["yawProgressRatio"] is not None
+                    else None
+                ),
+                "directedPathEfficiency": (
+                    float(validation["directedPathEfficiency"])
+                    if validation["directedPathEfficiency"] is not None
+                    else None
+                ),
+                "maximumCrossTrackM": float(
+                    validation["maximumCrossTrackM"]
+                ),
+                "maximumCommandedPlanarCrossTrackM": float(
+                    validation.get(
+                        "maximumCommandedPlanarCrossTrackM",
+                        validation["maximumCrossTrackM"],
+                    )
+                ),
+                "meanVelocityError": float(
+                    validation["meanVelocityError"]
+                ),
+                "maximumTransitionTerminalPlanarTrackingError": float(
+                    validation.get(
+                        "maximumTransitionTerminalPlanarTrackingError",
+                        0.0,
+                    )
+                ),
+                "maximumTransitionTerminalYawRateTrackingError": float(
+                    validation.get(
+                        "maximumTransitionTerminalYawRateTrackingError",
+                        0.0,
+                    )
+                ),
+                "maximumDecelerationTerminalPlanarTrackingError": float(
+                    validation.get(
+                        "maximumDecelerationTerminalPlanarTrackingError",
+                        0.0,
+                    )
+                ),
+                "maximumBodyTiltRad": float(
+                    validation["maximumBodyTiltRad"]
+                ),
+                "minimumSelfCollisionMarginM": (
+                    None
+                    if validation.get("minimumSelfCollisionMarginM") is None
+                    else float(
+                        validation["minimumSelfCollisionMarginM"]
+                    )
+                ),
+                "physicalRunningPhaseCount": int(
+                    validation.get("physicalRunningPhaseCount", 0)
+                ),
+                "physicalRunningAirbornePhaseCount": int(
+                    validation.get(
+                        "physicalRunningAirbornePhaseCount", 0
+                    )
+                ),
+                "minimumPhysicalRunningMaximumAirborneDurationSeconds": (
+                    float(
+                        validation.get(
+                            "minimumPhysicalRunningMaximumAirborneDurationSeconds",
+                            0.0,
+                        )
+                    )
+                ),
+            }
+            for sample, validation in zip(episodes, validations)
+        ],
+        key=lambda item: (
+            item["curriculum"],
+            item["scenario"],
+            item["probeRepeat"],
+        ),
+    )
+    minimum_progress_case = min(
+        case_outcomes, key=lambda item: item["taskProgressRatio"]
+    )
+    efficiency_cases = [
+        item for item in case_outcomes
+        if item["directedPathEfficiency"] is not None
+    ]
+    minimum_efficiency_case = (
+        min(
+            efficiency_cases,
+            key=lambda item: item["directedPathEfficiency"],
+        )
+        if efficiency_cases
+        else None
+    )
+    self_collision_validations = [
+        item
+        for item in validations
+        if item.get("minimumSelfCollisionMarginM") is not None
+    ]
+    rank = {
+        "scope": "curriculum-suite",
+        "episodes": len(episodes),
+        "planarCommandEpisodes": len(planar),
+        "yawCommandEpisodes": len(yaw),
+        "cases": sorted({
+            f"{sample['curriculum']}:{sample['scenario']}"
+            for sample in episodes
+        }),
+        "fallEpisodes": sum(int(bool(item["fell"])) for item in validations),
+        "minimumSurvivalRate": minimum(validations, "survivalRate"),
+        "meanSurvivalRate": mean(validations, "survivalRate"),
+        "selfCollisionMarginEvidenceAvailable": (
+            len(self_collision_validations) == len(validations)
+        ),
+        "minimumSelfCollisionMarginM": (
+            minimum(
+                self_collision_validations,
+                "minimumSelfCollisionMarginM",
+            )
+            if self_collision_validations
+            else None
+        ),
+        "physicalRunningEvaluationCount": len(physical_running),
+        "physicalRunningEvidenceAvailable": bool(
+            physical_running
+            and all(
+                bool(item.get("physicalRunningEvidenceAvailable"))
+                for item in physical_running
+            )
+        ),
+        "minimumPhysicalRunningAirbornePhaseCount": (
+            min(
+                int(item["physicalRunningAirbornePhaseCount"])
+                for item in physical_running
+            )
+            if physical_running
+            else 0
+        ),
+        "minimumPhysicalRunningMaximumAirborneDurationSeconds": (
+            minimum(
+                physical_running,
+                "minimumPhysicalRunningMaximumAirborneDurationSeconds",
+            )
+        ),
+        "meanPhysicalRunningMaximumAirborneDurationSeconds": (
+            mean(
+                physical_running,
+                "minimumPhysicalRunningMaximumAirborneDurationSeconds",
+            )
+        ),
+        "minimumTaskProgressRatio": minimum(
+            validations, "taskProgressRatio"
+        ),
+        "meanTaskProgressRatio": mean(validations, "taskProgressRatio"),
+        "minimumPlanarProgressRatio": minimum(
+            planar, "planarProgressRatio"
+        ),
+        "meanPlanarProgressRatio": mean(planar, "planarProgressRatio"),
+        "minimumYawProgressRatio": minimum(yaw, "yawProgressRatio"),
+        "meanYawProgressRatio": mean(yaw, "yawProgressRatio"),
+        "minimumDirectedPathEfficiency": minimum(
+            path, "directedPathEfficiency"
+        ),
+        "meanDirectedPathEfficiency": mean(
+            path, "directedPathEfficiency"
+        ),
+        "maximumCrossTrackM": max(
+            float(item["maximumCrossTrackM"]) for item in validations
+        ),
+        "maximumCommandedPlanarCrossTrackM": max(
+            float(
+                item.get(
+                    "maximumCommandedPlanarCrossTrackM",
+                    item["maximumCrossTrackM"],
+                )
+            )
+            for item in validations
+        ),
+        "meanVelocityError": mean(validations, "meanVelocityError"),
+        "maximumTransitionTerminalPlanarTrackingError": max(
+            float(
+                item.get(
+                    "maximumTransitionTerminalPlanarTrackingError",
+                    0.0,
+                )
+            )
+            for item in validations
+        ),
+        "maximumTransitionTerminalYawRateTrackingError": max(
+            float(
+                item.get(
+                    "maximumTransitionTerminalYawRateTrackingError",
+                    0.0,
+                )
+            )
+            for item in validations
+        ),
+        "maximumDecelerationTerminalPlanarTrackingError": max(
+            float(
+                item.get(
+                    "maximumDecelerationTerminalPlanarTrackingError",
+                    0.0,
+                )
+            )
+            for item in validations
+        ),
+        "maximumBodyTiltRad": max(
+            float(item["maximumBodyTiltRad"]) for item in validations
+        ),
+        "meanBodyTiltRad": mean(validations, "meanBodyTiltRad"),
+        "meanStopRootPathM": mean(validations, "stopRootPathM"),
+        "meanStopAbsoluteYawMotionRad": mean(
+            validations, "stopAbsoluteYawMotionRad"
+        ),
+        "qualityMeans": quality_means,
+        "maximumQualityMeans": maximum_quality_means,
+        "minimumTaskProgressCase": {
+            "curriculum": minimum_progress_case["curriculum"],
+            "scenario": minimum_progress_case["scenario"],
+            "probeRepeat": minimum_progress_case["probeRepeat"],
+        },
+        "minimumDirectedPathEfficiencyCase": (
+            {
+                "curriculum": minimum_efficiency_case["curriculum"],
+                "scenario": minimum_efficiency_case["scenario"],
+                "probeRepeat": minimum_efficiency_case["probeRepeat"],
+            }
+            if minimum_efficiency_case is not None
+            else None
+        ),
+        "maximumCrossTrackCase": {
+            key: max(
+                case_outcomes,
+                key=lambda item: item["maximumCrossTrackM"],
+            )[key]
+            for key in ("curriculum", "scenario", "probeRepeat")
+        },
+        "maximumCommandedPlanarCrossTrackCase": {
+            key: max(
+                case_outcomes,
+                key=lambda item: item[
+                    "maximumCommandedPlanarCrossTrackM"
+                ],
+            )[key]
+            for key in ("curriculum", "scenario", "probeRepeat")
+        },
+        "maximumBodyTiltCase": {
+            key: max(
+                case_outcomes,
+                key=lambda item: item["maximumBodyTiltRad"],
+            )[key]
+            for key in ("curriculum", "scenario", "probeRepeat")
+        },
+        "caseOutcomes": case_outcomes,
+    }
+    rank["comparisonKey"] = [
+        -rank["fallEpisodes"],
+        rank["minimumSurvivalRate"],
+        rank["meanSurvivalRate"],
+        int(rank["selfCollisionMarginEvidenceAvailable"]),
+        (
+            rank["minimumSelfCollisionMarginM"]
+            if rank["minimumSelfCollisionMarginM"] is not None
+            else -1_000_000.0
+        ),
+        int(rank["physicalRunningEvidenceAvailable"]),
+        rank["minimumPhysicalRunningAirbornePhaseCount"],
+        rank["minimumPhysicalRunningMaximumAirborneDurationSeconds"],
+        rank["meanPhysicalRunningMaximumAirborneDurationSeconds"],
+        -rank["maximumDecelerationTerminalPlanarTrackingError"],
+        -rank["maximumTransitionTerminalPlanarTrackingError"],
+        -rank["maximumTransitionTerminalYawRateTrackingError"],
+        rank["minimumTaskProgressRatio"],
+        rank["meanTaskProgressRatio"],
+        rank["minimumDirectedPathEfficiency"],
+        rank["meanDirectedPathEfficiency"],
+        -rank["maximumCommandedPlanarCrossTrackM"],
+        -rank["meanVelocityError"],
+        -rank["maximumBodyTiltRad"],
+        -rank["meanBodyTiltRad"],
+        -rank["meanStopRootPathM"],
+        -rank["meanStopAbsoluteYawMotionRad"],
+        -quality_means["jointJerkMeanAbsRadPerSec3"],
+        -quality_means["bodyAngularJerkMeanAbsRadPerSec3"],
+        -quality_means["jointAccelerationMeanAbsRadPerSec2"],
+        -quality_means["bodyAngularAccelerationMeanAbsRadPerSec2"],
+        -quality_means["actionSlewMeanAbsPerSec"],
+        -quality_means["actuatorSaturationRate"],
+        -quality_means["footSlipMeanMps"],
+        -quality_means["footContactImpactMeanNPerSec"],
+    ]
+    return rank
+
+
+def program_safe_curriculum_improvement(
+    candidate: dict[str, Any],
+    baseline: dict[str, Any],
+    promotion_objective: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Require a material Task-semantic improvement without hiding violence."""
+    tolerance = 1e-12
+    balance_only = (
+        int(baseline.get("planarCommandEpisodes", 0)) == 0
+        and int(baseline.get("yawCommandEpisodes", 0)) == 0
+        and int(candidate.get("planarCommandEpisodes", 0)) == 0
+        and int(candidate.get("yawCommandEpisodes", 0)) == 0
+    )
+    gates = (promotion_objective or {}).get("gates", {})
+
+    def protected_upper(
+        field: str,
+        gate: str,
+        *,
+        slack: float = 0.0,
+    ) -> bool:
+        candidate_value = float(candidate[field])
+        baseline_value = float(baseline[field])
+        if gate not in gates:
+            return candidate_value <= baseline_value + slack
+        limit = float(gates[gate])
+        return (
+            candidate_value <= limit + tolerance
+            if baseline_value <= limit + tolerance
+            else candidate_value <= baseline_value + tolerance
+        )
+
+    def protected_lower(field: str, gate: str) -> bool:
+        candidate_value = float(candidate.get(field, 0.0))
+        baseline_value = float(baseline.get(field, 0.0))
+        if gate not in gates:
+            return candidate_value + tolerance >= baseline_value
+        limit = float(gates[gate])
+        return (
+            candidate_value + tolerance >= limit
+            if baseline_value + tolerance >= limit
+            else candidate_value + tolerance >= baseline_value
+        )
+
+    non_regression_checks = {
+        "fallEpisodes": candidate["fallEpisodes"] <= baseline["fallEpisodes"],
+        "minimumSurvivalRate": (
+            candidate["minimumSurvivalRate"] + tolerance
+            >= baseline["minimumSurvivalRate"]
+        ),
+        "selfCollisionMarginEvidenceAvailable": (
+            not baseline.get(
+                "selfCollisionMarginEvidenceAvailable", False
+            )
+            or candidate.get(
+                "selfCollisionMarginEvidenceAvailable", False
+            )
+        ),
+        "minimumSelfCollisionMarginM": (
+            (
+                candidate.get("minimumSelfCollisionMarginM") is not None
+                and baseline.get("minimumSelfCollisionMarginM") is not None
+                and float(candidate["minimumSelfCollisionMarginM"])
+                + tolerance
+                >= float(baseline["minimumSelfCollisionMarginM"])
+            )
+            if baseline.get("selfCollisionMarginEvidenceAvailable", False)
+            else True
+        ),
+        "physicalRunningEvidenceAvailable": (
+            not baseline.get("physicalRunningEvidenceAvailable", False)
+            or candidate.get("physicalRunningEvidenceAvailable", False)
+        ),
+        "minimumPhysicalRunningAirbornePhaseCount": (
+            protected_lower(
+                "minimumPhysicalRunningAirbornePhaseCount",
+                "minimumRunningAirbornePhaseCount",
+            )
+        ),
+        "minimumPhysicalRunningMaximumAirborneDurationSeconds": (
+            protected_lower(
+                "minimumPhysicalRunningMaximumAirborneDurationSeconds",
+                "minimumRunningAirborneDurationSeconds",
+            )
+        ),
+        "minimumTaskProgressRatio": (
+            candidate["minimumTaskProgressRatio"] + tolerance
+            >= baseline["minimumTaskProgressRatio"]
+        ),
+        "meanTaskProgressRatio": (
+            candidate["meanTaskProgressRatio"] + tolerance
+            >= baseline["meanTaskProgressRatio"]
+        ),
+        "minimumDirectedPathEfficiency": (
+            candidate["minimumDirectedPathEfficiency"] + tolerance
+            >= baseline["minimumDirectedPathEfficiency"]
+        ),
+        "meanDirectedPathEfficiency": (
+            candidate["meanDirectedPathEfficiency"] + tolerance
+            >= baseline["meanDirectedPathEfficiency"]
+        ),
+        "maximumCommandedPlanarCrossTrackM": (
+            protected_upper(
+                "maximumCommandedPlanarCrossTrackM",
+                "maximumCommandedPlanarCrossTrackM",
+            )
+        ),
+        "maximumBodyTiltRad": (
+            protected_upper(
+                "maximumBodyTiltRad",
+                "maximumBodyTiltRad",
+            )
+        ),
+        "meanBodyTiltRad": (
+            candidate["meanBodyTiltRad"]
+            <= baseline["meanBodyTiltRad"]
+            + max(1e-6, 0.02 * baseline["meanBodyTiltRad"])
+        ),
+        "meanVelocityError": (
+            candidate["meanVelocityError"]
+            <= baseline["meanVelocityError"]
+            + max(1e-6, 0.02 * baseline["meanVelocityError"])
+        ),
+        "maximumTransitionTerminalPlanarTrackingError": (
+            protected_upper(
+                "maximumTransitionTerminalPlanarTrackingError",
+                "maximumTransitionTerminalPlanarTrackingError",
+                slack=1e-6,
+            )
+        ),
+        "maximumTransitionTerminalYawRateTrackingError": (
+            protected_upper(
+                "maximumTransitionTerminalYawRateTrackingError",
+                "maximumTransitionTerminalYawRateTrackingError",
+                slack=1e-6,
+            )
+        ),
+        "maximumDecelerationTerminalPlanarTrackingError": (
+            candidate["maximumDecelerationTerminalPlanarTrackingError"]
+            <= baseline["maximumDecelerationTerminalPlanarTrackingError"]
+            + 1e-6
+        ),
+        "meanStopRootPathM": (
+            candidate["meanStopRootPathM"]
+            <= baseline["meanStopRootPathM"]
+            + max(1e-6, 0.02 * baseline["meanStopRootPathM"])
+        ),
+        "meanStopAbsoluteYawMotionRad": (
+            candidate["meanStopAbsoluteYawMotionRad"]
+            <= baseline["meanStopAbsoluteYawMotionRad"]
+            + max(
+                1e-6,
+                0.02 * baseline["meanStopAbsoluteYawMotionRad"],
+            )
+        ),
+    }
+    quality_non_regression = {
+        field: (
+            float(candidate["qualityMeans"].get(field, 0.0))
+            <= 1.25
+            * float(baseline["qualityMeans"].get(field, 0.0))
+            + tolerance
+        )
+        for field in QUALITY_REWARD_FEATURES.values()
+    }
+    quality_gate_fields = {
+        "jointJerkMeanAbsRadPerSec3":
+            "maximumMeanJointJerkRadPerSec3",
+        "bodyAngularJerkMeanAbsRadPerSec3":
+            "maximumMeanBodyAngularJerkRadPerSec3",
+        "actionSlewMeanAbsPerSec":
+            "maximumMeanActionSlewRatePerSec",
+        "actuatorSaturationRate":
+            "maximumActuatorSaturationRate",
+        "footSlipMeanMps":
+            "maximumMeanFootSlipSpeedMps",
+    }
+    quality_within_promotion_gates = {
+        field: (
+            float(
+                candidate.get("maximumQualityMeans", {}).get(
+                    field,
+                    candidate["qualityMeans"].get(field, 0.0),
+                )
+            )
+            <= float(gates[gate]) + tolerance
+        )
+        for field, gate in quality_gate_fields.items()
+        if gate in gates
+    }
+    material_improvements = {
+        "minimumPhysicalRunningAirbornePhaseCount": (
+            int(baseline.get("physicalRunningEvaluationCount", 0)) > 0
+            and candidate.get(
+                "minimumPhysicalRunningAirbornePhaseCount", 0
+            )
+            > baseline.get(
+                "minimumPhysicalRunningAirbornePhaseCount", 0
+            )
+        ),
+        "minimumPhysicalRunningMaximumAirborneDurationSeconds": (
+            int(baseline.get("physicalRunningEvaluationCount", 0)) > 0
+            and candidate.get(
+                "minimumPhysicalRunningMaximumAirborneDurationSeconds",
+                0.0,
+            )
+            > baseline.get(
+                "minimumPhysicalRunningMaximumAirborneDurationSeconds",
+                0.0,
+            )
+            + 0.0005
+        ),
+        "maximumDecelerationTerminalPlanarTrackingError": (
+            int(baseline.get("physicalRunningEvaluationCount", 0)) > 0
+            and candidate[
+                "maximumDecelerationTerminalPlanarTrackingError"
+            ]
+            < baseline[
+                "maximumDecelerationTerminalPlanarTrackingError"
+            ]
+            - 0.001
+        ),
+        "minimumTaskProgressRatio": (
+            not balance_only
+            and candidate["minimumTaskProgressRatio"]
+            > baseline["minimumTaskProgressRatio"] + 1e-4
+        ),
+        "meanTaskProgressRatio": (
+            not balance_only
+            and candidate["meanTaskProgressRatio"]
+            > baseline["meanTaskProgressRatio"] + 1e-4
+        ),
+        "minimumSelfCollisionMarginM": (
+            baseline.get("minimumSelfCollisionMarginM") is not None
+            and candidate.get("minimumSelfCollisionMarginM") is not None
+            and float(candidate["minimumSelfCollisionMarginM"])
+            > float(baseline["minimumSelfCollisionMarginM"]) + 0.0005
+        ),
+        "maximumBodyTiltRad": (
+            balance_only
+            and candidate["maximumBodyTiltRad"]
+            < baseline["maximumBodyTiltRad"]
+            - max(0.005, 0.05 * baseline["maximumBodyTiltRad"])
+        ),
+        "meanStopRootPathM": (
+            balance_only
+            and candidate["meanStopRootPathM"]
+            < baseline["meanStopRootPathM"]
+            - max(0.003, 0.05 * baseline["meanStopRootPathM"])
+        ),
+    }
+    return {
+        "eligible": (
+            all(non_regression_checks.values())
+            and all(quality_non_regression.values())
+            and all(quality_within_promotion_gates.values())
+            and any(material_improvements.values())
+        ),
+        "rule": (
+            "material-curriculum-balance-dominance-over-program-step-0"
+            if balance_only
+            else "material-curriculum-locomotion-dominance-over-program-step-0"
+        ),
+        "taskSemantics": "balance-only" if balance_only else "commanded-motion",
+        "nonRegression": non_regression_checks,
+        "qualityWithin125PercentOfProgram": quality_non_regression,
+        "qualityWithinPromotionGates": quality_within_promotion_gates,
+        "materialImprovement": material_improvements,
+    }
+
+
 def program_safe_complete_mission_improvement(
     candidate: dict[str, Any],
     baseline: dict[str, Any],
@@ -1439,6 +2773,8 @@ class PPOTrainer:
     initial_log_std: float = -0.5
     history_encoder: dict[str, Any] | None = None
     bilateral_symmetry: dict[str, Any] | None = None
+    command_mixture: dict[str, Any] | None = None
+    program_features: list[dict[str, Any]] | None = None
 
     def train(self, request: dict[str, Any], output_dir: Path) -> dict[str, Any]:
         config = request["training"]
@@ -1447,6 +2783,21 @@ class PPOTrainer:
         reflex_distillation_config = request.get("reflexDistillation")
         warm_start_config = request.get("warmStart")
         deterministic_checkpoint_config = config.get("deterministicCheckpoint")
+        checkpoint_actor_execution = policy_actor_execution_contract(
+            deterministic_checkpoint_config.get("actorExecution")
+            if deterministic_checkpoint_config
+            else None
+        )
+        deterministic_checkpoint_scope = (
+            str(deterministic_checkpoint_config["scope"])
+            if deterministic_checkpoint_config
+            else None
+        )
+        deterministic_checkpoint_probes_per_scenario = (
+            int(deterministic_checkpoint_config.get("probesPerScenario", 1))
+            if deterministic_checkpoint_config
+            else 1
+        )
         program_reference_config = config.get("programReference")
         include_initial_program_policy = bool(
             deterministic_checkpoint_config
@@ -1454,16 +2805,23 @@ class PPOTrainer:
                 "includeInitialProgramPolicy", False
             )
         )
+        include_warm_start_policy_baseline = bool(
+            deterministic_checkpoint_config
+            and deterministic_checkpoint_config.get(
+                "includeWarmStartPolicyBaseline", False
+            )
+        )
         if (
             deterministic_checkpoint_config
-            and deterministic_checkpoint_config.get("scope") != "complete-mission"
+            and deterministic_checkpoint_scope
+            not in ("complete-mission", "curriculum-suite")
         ):
             raise RuntimeError(
-                "Deterministic checkpoint selection supports only complete Missions"
+                "Unsupported deterministic checkpoint selection scope"
             )
-        if include_initial_program_policy and (
-            not action_transform
-            or action_transform.get("kind") != "program-controller-residual"
+        if (
+            include_initial_program_policy
+            and not is_program_controller_residual(action_transform)
         ):
             raise RuntimeError(
                 "Initial Program Policy checkpoint requires a Program residual Trainer"
@@ -1472,12 +2830,22 @@ class PPOTrainer:
             raise RuntimeError(
                 "Initial Program Policy checkpoint cannot be combined with warm-start weights"
             )
+        if include_warm_start_policy_baseline and not warm_start_config:
+            raise RuntimeError(
+                "Warm-start Policy checkpoint baseline requires warm-start weights"
+            )
+        if (
+            include_initial_program_policy
+            and include_warm_start_policy_baseline
+        ):
+            raise RuntimeError(
+                "Program step-zero and warm-start checkpoint baselines are mutually exclusive"
+            )
         if program_reference_config and (
             program_reference_config.get("scope")
             != "complete-mission-active-states"
             or not include_initial_program_policy
-            or not action_transform
-            or action_transform.get("kind") != "program-controller-residual"
+            or not is_program_controller_residual(action_transform)
         ):
             raise RuntimeError(
                 "Program Reference requires a step-0 Program residual complete-Mission baseline"
@@ -1511,6 +2879,20 @@ class PPOTrainer:
                 "task": request["task"],
                 "scenarios": request["scenarios"],
             }]
+        if (
+            deterministic_checkpoint_scope == "complete-mission"
+            and not progression
+        ):
+            raise RuntimeError(
+                "Complete-Mission checkpoint selection requires Mission progression"
+            )
+        if (
+            deterministic_checkpoint_scope == "curriculum-suite"
+            and progression
+        ):
+            raise RuntimeError(
+                "Curriculum-suite checkpoint selection requires mixed Curriculum Training"
+            )
         progression_sampling = (
             str(config.get("progressionSampling", "sequential"))
             if progression
@@ -1591,6 +2973,7 @@ class PPOTrainer:
                 domain_profile_hash=entry.get("domainProfileHash") or request.get("domainProfileHash"),
                 domain_sample=domain_sample,
                 global_step_start=completed_steps,
+                transition_objective=request.get("promotionObjective"),
             ))
             return RobotEnvironment(
                 Path(request["modelPath"]),
@@ -1605,13 +2988,86 @@ class PPOTrainer:
 
         environment = make_environment()
         program_prior: Controller | None = None
-        if action_transform and action_transform.get("kind") == "program-controller-residual":
+        if is_program_controller_residual(action_transform):
             if not request.get("priorController") or not request.get("priorControllerRoot"): raise RuntimeError("Program residual Trainer requires a priorController")
-            program_prior = load_program_controller(Path(request["priorControllerRoot"]), request["priorController"])
+            program_prior = load_program_controller(
+                Path(request["priorControllerRoot"]),
+                request["priorController"],
+                compiled_mujoco_runtime_context(
+                    Path(request["modelPath"]),
+                    request["compiled"],
+                ),
+            )
             program_prior.reset(seed + episode_index)
-        observation_map = environment.reset(); observation = environment.vector(observation_map)
-        episode_recovery_target_satisfied = environment.recovery_target_satisfied()
-        observation_size = observation.size; action_size = environment.model.nu
+        observation_map = environment.reset()
+        action_size = program_residual_action_size(
+            action_transform,
+            environment.model.nu,
+        )
+        physical_observation_size = int(
+            request["compiled"]["observationContract"]["size"]
+        )
+        if self.program_features and not is_program_controller_residual(
+            action_transform
+        ):
+            raise RuntimeError(
+                "Program Policy features require a Program residual Trainer"
+            )
+        if self.program_features and self.bilateral_symmetry:
+            raise RuntimeError(
+                "Program Policy features require an explicit feature symmetry "
+                "contract before bilateral augmentation"
+            )
+        policy_observation_contract = program_policy_feature_contract(
+            {
+                "kind": "compiled-plus-causal-program-features-v1",
+                "physicalObservationSize": physical_observation_size,
+                "features": self.program_features,
+            }
+            if self.program_features
+            else None,
+            physical_observation_size,
+        )
+        lows = np.asarray(
+            request["compiled"]["actionLow"], dtype=np.float32
+        )
+        highs = np.asarray(
+            request["compiled"]["actionHigh"], dtype=np.float32
+        )
+        episode_start_phase = domain_samples[-1].get(
+            "episodeStartPhase"
+        )
+        if episode_start_phase is not None:
+            if program_prior is None:
+                raise RuntimeError(
+                    "Event-centered Training requires a Program prior"
+                )
+            observation_map, program_warmup_steps = (
+                warmup_program_prior_to_mission_phase(
+                    environment,
+                    program_prior,
+                    observation_map,
+                    str(episode_start_phase),
+                    lows,
+                    highs,
+                )
+            )
+            domain_samples[-1]["programWarmupSteps"] = (
+                program_warmup_steps
+            )
+            domain_samples[-1]["programWarmupSeconds"] = float(
+                program_warmup_steps * environment.control_dt
+            )
+        observation = policy_observation_vector(
+            observation_map,
+            request["compiled"]["observationContract"]["channels"],
+            program_prior,
+            policy_observation_contract,
+        )
+        episode_recovery_target_satisfied = (
+            environment.recovery_target_satisfied()
+        )
+        observation_size = observation.size
         reflex_distillation_observations: np.ndarray | None = None
         reflex_distillation_actions: np.ndarray | None = None
         reflex_distillation_rng = np.random.default_rng(seed + 60_000_000)
@@ -1660,18 +3116,43 @@ class PPOTrainer:
         )
         residual_scale_vector = (
             program_residual_scale_vector(action_transform, action_size)
-            if action_transform
-            and action_transform.get("kind") == "program-controller-residual"
+            if is_program_controller_residual(action_transform)
             else None
         )
         residual_gate_scale_state = 0.0
+        previous_applied_residual_state: np.ndarray | None = None
         architecture: dict[str, Any] = {"kind": "mlp-actor-critic", "observationSize": observation_size, "actionSize": action_size, "hiddenSizes": self.hidden_sizes, "activation": "tanh", "distribution": "diagonal-normal"}
+        offsets: dict[str, int] = {}
+        channels_by_name: dict[str, dict[str, Any]] = {}
+        offset = 0
+        for channel in request["compiled"]["observationContract"]["channels"]:
+            offsets[str(channel["name"])] = offset
+            channels_by_name[str(channel["name"])] = channel
+            offset += int(channel["size"])
+        identity_normalizer_indices = np.asarray([], dtype=np.int64)
+        if policy_observation_contract is not None:
+            architecture["policyObservation"] = (
+                policy_observation_contract
+            )
+            feature_offset = physical_observation_size
+            identity_feature_indices: list[int] = []
+            for feature in policy_observation_contract["features"]:
+                feature_size = int(feature["size"])
+                if feature["normalization"] == "identity":
+                    identity_feature_indices.extend(
+                        range(
+                            feature_offset,
+                            feature_offset + feature_size,
+                        )
+                    )
+                feature_offset += feature_size
+            identity_normalizer_indices = np.asarray(
+                identity_feature_indices,
+                dtype=np.int64,
+            )
         if bilateral_symmetry:
             architecture["bilateralSymmetry"] = bilateral_symmetry.contract
         if self.history_encoder:
-            offsets: dict[str, int] = {}; offset = 0
-            for channel in request["compiled"]["observationContract"]["channels"]:
-                offsets[channel["name"]] = offset; offset += int(channel["size"])
             architecture["kind"] = "history-gru-actor-critic"
             if "channels" in self.history_encoder:
                 architecture["history"] = {
@@ -1693,12 +3174,51 @@ class PPOTrainer:
                     "actionSize": action_size,
                     "recurrentSize": int(self.history_encoder["recurrentSize"]),
                 }
+        if self.command_mixture:
+            if self.history_encoder:
+                raise RuntimeError(
+                    "Command mixture and history encoder cannot share one Trainer"
+                )
+            command_channel_name = str(
+                self.command_mixture.get(
+                    "commandChannel", "motion-command"
+                )
+            )
+            command_channel = channels_by_name.get(command_channel_name)
+            if (
+                command_channel is None
+                or command_channel.get("kind") != "command"
+                or int(command_channel["size"]) != 3
+            ):
+                raise RuntimeError(
+                    "Command mixture requires a three-value command Observation"
+                )
+            command_start = offsets[command_channel_name]
+            architecture["kind"] = "command-mixture-actor-critic"
+            architecture["commandMixture"] = {
+                "kind": "analytic-command-magnitude-v1",
+                "commandChannel": command_channel_name,
+                "commandStart": command_start,
+                "commandSize": 3,
+                "experts": [
+                    "forward",
+                    "reverse",
+                    "lateral",
+                    "yaw",
+                ],
+            }
+            identity_normalizer_indices = np.unique(
+                np.concatenate([
+                    identity_normalizer_indices,
+                    np.arange(
+                        command_start,
+                        command_start + 3,
+                        dtype=np.int64,
+                    ),
+                ])
+            )
         artifact_action_transform = action_transform
-        if (
-            artifact_action_transform
-            and artifact_action_transform.get("kind")
-            == "program-controller-residual"
-        ):
+        if is_program_controller_residual(artifact_action_transform):
             artifact_action_transform = {
                 **artifact_action_transform,
                 "controllerId": request["priorController"]["id"],
@@ -1707,10 +3227,14 @@ class PPOTrainer:
         artifact_architecture = {
             **architecture,
             "actionTransform": artifact_action_transform,
+            "actorExecution": checkpoint_actor_execution,
         }
         network = create_policy_network(architecture)
         frozen_policy_anchor: torch.nn.Module | None = None
-        normalizer = RunningNormalizer(observation_size)
+        normalizer = RunningNormalizer(
+            observation_size,
+            identity_indices=identity_normalizer_indices,
+        )
         normalizer_frozen = False
         if warm_start_config:
             parent_architecture_hash = hash_json(
@@ -1780,25 +3304,39 @@ class PPOTrainer:
             normalizer_frozen = True
         else:
             if self.action_transform:
-                torch.nn.init.zeros_(network.actor.weight)
-                torch.nn.init.zeros_(network.actor.bias)
+                zero_policy_actor_output(network)
             with torch.no_grad():
                 network.log_std.fill_(self.initial_log_std)
         optimizer = torch.optim.Adam(
             network.parameters(), lr=float(config["learningRate"])
         )
         total_steps = int(config["totalSteps"]); rollout_steps = int(config["rolloutSteps"])
+        progress_step_interval = max(
+            rollout_steps,
+            int(np.ceil(total_steps / (32.0 * rollout_steps)))
+            * rollout_steps,
+        )
+        next_progress_step = progress_step_interval
+        emit_training_progress({
+            "event": "training-start",
+            "trainer": request.get("trainer", {}).get(
+                "id", self.__class__.__name__
+            ),
+            "totalSteps": total_steps,
+            "rolloutSteps": rollout_steps,
+            "checkpointSelection": deterministic_checkpoint_scope,
+        })
         metrics: list[dict[str, Any]] = []
         episode_reward = 0.0; completed_rewards: list[float] = []
         mission_phase_samples: dict[str, dict[str, Any]] = {}
-        lows = np.asarray(request["compiled"]["actionLow"], dtype=np.float32); highs = np.asarray(request["compiled"]["actionHigh"], dtype=np.float32)
         policy_anchor_observation_tensor: torch.Tensor | None = None
         policy_anchor_reference_mean: torch.Tensor | None = None
         policy_anchor_reference_log_std: torch.Tensor | None = None
         policy_anchor_observation_count = 0
+        warm_start_anchor_probe: dict[str, Any] | None = None
         if frozen_policy_anchor is not None:
             policy_anchor_observations: list[np.ndarray] = []
-            run_deterministic_mission_probe(
+            warm_start_anchor_probe = run_deterministic_mission_probe(
                 request=request,
                 curriculum=curriculum,
                 network=frozen_policy_anchor,
@@ -1808,6 +3346,11 @@ class PPOTrainer:
                 lows=lows,
                 highs=highs,
                 seed=seed,
+                actor_execution=checkpoint_actor_execution,
+                policy_observation_contract=policy_observation_contract,
+                probes_per_scenario=(
+                    deterministic_checkpoint_probes_per_scenario
+                ),
                 active_observation_sink=policy_anchor_observations,
             )
             if not policy_anchor_observations:
@@ -1868,6 +3411,7 @@ class PPOTrainer:
         selected_checkpoint_normalizer: dict[str, Any] | None = None
         selected_checkpoint_rank: dict[str, Any] | None = None
         selected_checkpoint_steps: int | None = None
+        selected_checkpoint_probe: dict[str, Any] | None = None
         checkpoint_every_steps = (
             int(deterministic_checkpoint_config["everySteps"])
             if deterministic_checkpoint_config
@@ -1891,34 +3435,61 @@ class PPOTrainer:
             * checkpoint_every_steps,
         )
 
-        def consider_deterministic_checkpoint() -> None:
+        def consider_deterministic_checkpoint(
+            probe_override: dict[str, Any] | None = None,
+        ) -> None:
             nonlocal selected_checkpoint_state
             nonlocal selected_checkpoint_normalizer
             nonlocal selected_checkpoint_rank
             nonlocal selected_checkpoint_steps
-            probe = run_deterministic_mission_probe(
-                request=request,
-                curriculum=curriculum,
-                network=network,
-                normalizer=normalizer,
-                action_transform=action_transform,
-                residual_scale_vector=residual_scale_vector,
-                lows=lows,
-                highs=highs,
-                seed=seed,
-                active_reference_sink=(
-                    program_reference_samples
-                    if program_reference_config and completed_steps == 0
-                    else None
-                ),
+            nonlocal selected_checkpoint_probe
+            emit_training_progress({
+                "event": "checkpoint-start",
+                "steps": completed_steps,
+                "totalSteps": total_steps,
+                "scope": deterministic_checkpoint_scope,
+            })
+            probe = (
+                probe_override
+                if probe_override is not None
+                else run_deterministic_mission_probe(
+                    request=request,
+                    curriculum=curriculum,
+                    network=network,
+                    normalizer=normalizer,
+                    action_transform=action_transform,
+                    residual_scale_vector=residual_scale_vector,
+                    lows=lows,
+                    highs=highs,
+                    seed=seed,
+                    actor_execution=checkpoint_actor_execution,
+                    policy_observation_contract=(
+                        policy_observation_contract
+                    ),
+                    probes_per_scenario=(
+                        deterministic_checkpoint_probes_per_scenario
+                    ),
+                    active_reference_sink=(
+                        program_reference_samples
+                        if program_reference_config
+                        and completed_steps == 0
+                        else None
+                    ),
+                )
             )
-            rank = deterministic_checkpoint_rank(probe)
+            rank = (
+                deterministic_checkpoint_rank(probe)
+                if deterministic_checkpoint_scope == "complete-mission"
+                else deterministic_curriculum_checkpoint_rank(probe)
+            )
             candidate = {
                 "steps": completed_steps,
                 "rank": rank,
                 "maximumAbsoluteRawActorMean": probe[
                     "maximumAbsoluteRawActorMean"
                 ],
+                "actorInferenceCount": probe["actorInferenceCount"],
+                "actorHeldStepCount": probe["actorHeldStepCount"],
             }
             deterministic_checkpoint_candidates.append(candidate)
             if (
@@ -1936,14 +3507,48 @@ class PPOTrainer:
                         "rule": "program-equivalent-baseline",
                     }
                     if completed_steps == 0
-                    else program_safe_complete_mission_improvement(
-                        rank,
-                        deterministic_checkpoint_candidates[0]["rank"],
+                    else (
+                        program_safe_complete_mission_improvement(
+                            rank,
+                            deterministic_checkpoint_candidates[0]["rank"],
+                        )
+                        if deterministic_checkpoint_scope == "complete-mission"
+                        else program_safe_curriculum_improvement(
+                            rank,
+                            deterministic_checkpoint_candidates[0]["rank"],
+                            request.get("promotionObjective"),
+                        )
+                    )
+                )
+            if include_warm_start_policy_baseline:
+                candidate["warmStartSafeAgainstInitial"] = (
+                    {
+                        "eligible": True,
+                        "rule": "warm-start-checkpoint-equivalent-baseline",
+                    }
+                    if completed_steps == 0
+                    else (
+                        program_safe_complete_mission_improvement(
+                            rank,
+                            deterministic_checkpoint_candidates[0]["rank"],
+                        )
+                        if deterministic_checkpoint_scope == "complete-mission"
+                        else program_safe_curriculum_improvement(
+                            rank,
+                            deterministic_checkpoint_candidates[0]["rank"],
+                            request.get("promotionObjective"),
+                        )
                     )
                 )
             eligible = (
-                not include_initial_program_policy
-                or candidate["programSafeAgainstInitial"]["eligible"]
+                (
+                    not include_initial_program_policy
+                    or candidate["programSafeAgainstInitial"]["eligible"]
+                )
+                and (
+                    not include_warm_start_policy_baseline
+                    or candidate["warmStartSafeAgainstInitial"]["eligible"]
+                )
             )
             if (
                 eligible
@@ -1964,6 +3569,84 @@ class PPOTrainer:
                 }
                 selected_checkpoint_rank = rank
                 selected_checkpoint_steps = completed_steps
+                selected_checkpoint_probe = probe
+            checkpoint_directory = (
+                output_dir
+                / "checkpoints"
+                / f"{completed_steps:08d}"
+            )
+            checkpoint_directory.mkdir(parents=True, exist_ok=False)
+            torch.save(
+                network.state_dict(),
+                checkpoint_directory / "model.pt",
+            )
+            write_json(
+                checkpoint_directory / "normalizer.json",
+                {
+                    "count": normalizer.count,
+                    "mean": normalizer.mean.tolist(),
+                    "variance": normalizer.variance.tolist(),
+                },
+            )
+            write_json(
+                checkpoint_directory / "evaluation.json",
+                {
+                    "version": 1,
+                    "scope": deterministic_checkpoint_scope,
+                    "steps": completed_steps,
+                    "candidate": candidate,
+                    "probe": {
+                        "actionMode": probe["actionMode"],
+                        "actorExecution": probe["actorExecution"],
+                        "actorInferenceCount": probe[
+                            "actorInferenceCount"
+                        ],
+                        "actorHeldStepCount": probe[
+                            "actorHeldStepCount"
+                        ],
+                        "trainingBudgetCharged": probe[
+                            "trainingBudgetCharged"
+                        ],
+                        "maximumAbsoluteRawActorMean": probe[
+                            "maximumAbsoluteRawActorMean"
+                        ],
+                        "episodes": [
+                            {
+                                "curriculum": sample["curriculum"],
+                                "scenario": sample["scenario"],
+                                "probeRepeat": sample.get("probeRepeat", 0),
+                                "environmentSeed": sample["environmentSeed"],
+                                "domainSeed": sample["domainSeed"],
+                                "actorInferenceCount": sample[
+                                    "actorInferenceCount"
+                                ],
+                                "actorHeldStepCount": sample[
+                                    "actorHeldStepCount"
+                                ],
+                                "curriculumValidation": sample[
+                                    "curriculumValidation"
+                                ],
+                            }
+                            for sample in probe["episodes"]
+                        ],
+                    },
+                },
+            )
+            emit_training_progress({
+                "event": "checkpoint-complete",
+                "steps": completed_steps,
+                "totalSteps": total_steps,
+                "scope": deterministic_checkpoint_scope,
+                "eligible": eligible,
+                "selectedSoFar": selected_checkpoint_steps == completed_steps,
+                "maximumBodyTiltRad": rank.get("maximumBodyTiltRad"),
+                "minimumTaskProgressRatio": rank.get(
+                    "minimumTaskProgressRatio"
+                ),
+                "minimumRecoveryStableProgress": rank.get(
+                    "minimumRecoveryStableProgress"
+                ),
+            })
             network.train()
 
         def finalize_program_reference() -> None:
@@ -2037,8 +3720,15 @@ class PPOTrainer:
                     "retainedActiveStates"
                 ] += 1
 
-        if include_initial_program_policy:
-            consider_deterministic_checkpoint()
+        if (
+            include_initial_program_policy
+            or include_warm_start_policy_baseline
+        ):
+            consider_deterministic_checkpoint(
+                warm_start_anchor_probe
+                if include_warm_start_policy_baseline
+                else None
+            )
         if program_reference_config:
             finalize_program_reference()
 
@@ -2046,7 +3736,7 @@ class PPOTrainer:
             batch_obs: list[np.ndarray] = []; batch_actions: list[np.ndarray] = []; batch_log_probs: list[float] = []; batch_rewards: list[float] = []; batch_dones: list[float] = []; batch_values: list[float] = []
             batch_mirrored_obs: list[np.ndarray] = []
             batch_base_rewards: list[float] = []; batch_quality_penalties: list[float] = []; batch_quality_terms: dict[str, list[float]] = {name: [] for name in QUALITY_REWARD_REFERENCES}
-            batch_mission_bonuses: list[float] = []; batch_mission_terms: dict[str, list[float]] = {name: [] for name in ("commandProgress", "velocityTracking", "stopStability", "recoverySuccess", "recoveryRelapsePenalty", "phaseTimeoutPenalty", "timeoutFreeCompletion")}
+            batch_mission_bonuses: list[float] = []; batch_mission_terms: dict[str, list[float]] = {name: [] for name in ("commandProgress", "velocityTracking", "decelerationTracking", "transitionTracking", "yawTracking", "crossTrackPenalty", "bodyTiltPenalty", "stopStability", "airborneRunning", "recoverySuccess", "recoveryRelapsePenalty", "phaseTimeoutPenalty", "timeoutFreeCompletion")}
             batch_recovery_bonuses: list[float] = []; batch_recovery_terms: dict[str, list[float]] = {name: [] for name in ("upright", "height", "stillness", "support", "tiltEscape", "taskTargetProgress", "taskTargetEntry")}
             batch_residual_gate_scales: list[float] = []
             batch_residual_l2: list[float] = []
@@ -2089,35 +3779,35 @@ class PPOTrainer:
                     mean, value, log_std = network(obs_tensor); distribution = torch.distributions.Normal(mean, log_std.exp()); action_tensor = distribution.sample(); log_prob = distribution.log_prob(action_tensor).sum(-1)
                 raw_action = action_tensor[0].numpy()
                 prior_telemetry: dict[str, Any] | None = None
-                if action_transform and action_transform.get("kind") == "program-controller-residual":
+                if is_program_controller_residual(action_transform):
                     if program_prior is None: raise RuntimeError("Program residual prior is unavailable")
-                    prior_action = program_prior.act(
-                        observation_map, float(environment.data.time)
-                    )
-                    telemetry_provider = getattr(program_prior, "telemetry", None)
-                    if telemetry_provider is not None:
-                        provided = telemetry_provider()
-                        if isinstance(provided, dict):
-                            prior_telemetry = provided
-                    residual_gate_scale, _ = advance_program_residual_gate_scale(
+                    (
+                        transformed,
+                        residual_gate_scale,
+                        prior_telemetry,
+                        applied_residual,
+                    ) = apply_program_residual_training_action(
                         action_transform,
                         program_prior,
+                        raw_action,
                         observation_map,
+                        float(environment.data.time),
                         residual_gate_scale_state,
                         environment.control_dt,
                         environment.runtime_state(),
+                        previous_applied_residual_state,
                     )
                     residual_gate_scale_state = residual_gate_scale
-                    transformed = (
-                        prior_action
-                        + residual_gate_scale
-                        * residual_scale_vector
-                        * raw_action
+                    previous_applied_residual_state = (
+                        applied_residual.copy()
                     )
                     batch_residual_gate_scales.append(residual_gate_scale)
                     batch_policy_masks.append(residual_gate_scale)
                     batch_residual_l2.append(
-                        float(np.linalg.norm(raw_action) / np.sqrt(raw_action.size))
+                        float(
+                            np.linalg.norm(applied_residual)
+                            / np.sqrt(applied_residual.size)
+                        )
                     )
                 else:
                     transformed = transform_policy_action(raw_action, observation_map, action_transform, float(environment.data.time))
@@ -2135,7 +3825,12 @@ class PPOTrainer:
                     if len(episode_elite_candidates) > tail_steps:
                         del episode_elite_candidates[:-tail_steps]
                 action = np.clip(transformed, lows, highs)
-                result = environment.step(action)
+                result = environment.step(
+                    action,
+                    motion_reference=controller_motion_reference(
+                        prior_telemetry
+                    ),
+                )
                 quality_penalty, quality_terms = quality_reward_penalty(result.info, config.get("qualityReward"))
                 mission_bonus, mission_terms = mission_reward_bonus(result.info, config.get("missionReward"), actor_authority)
                 recovery_bonus, recovery_terms = recovery_reward_bonus(
@@ -2254,7 +3949,8 @@ class PPOTrainer:
                 if mirrored_normalized is not None:
                     batch_mirrored_obs.append(mirrored_normalized)
                 batch_base_rewards.append(result.reward); batch_quality_penalties.append(quality_penalty)
-                for name, value in quality_terms.items(): batch_quality_terms[name].append(value)
+                for name, value in quality_terms.items():
+                    batch_quality_terms.setdefault(name, []).append(value)
                 batch_mission_bonuses.append(mission_bonus)
                 for name, value in mission_terms.items(): batch_mission_terms[name].append(value)
                 batch_recovery_bonuses.append(recovery_bonus)
@@ -2288,7 +3984,14 @@ class PPOTrainer:
                     sample["learningRewardSum"] += learning_reward
                     sample["qualityPenaltySum"] += quality_penalty
                     sample["commandedProgressM"] += float(result.info.get("commandedProgressDeltaM", 0.0))
-                observation_map = result.observation; observation = environment.vector(observation_map); completed_steps += 1
+                observation_map = result.observation
+                observation = policy_observation_vector(
+                    observation_map,
+                    request["compiled"]["observationContract"]["channels"],
+                    program_prior,
+                    policy_observation_contract,
+                )
+                completed_steps += 1
                 domain_samples[-1]["steps"] += 1
                 curriculum_step_counts[int(domain_samples[-1]["curriculumIndex"])] += 1
                 if done:
@@ -2299,12 +4002,61 @@ class PPOTrainer:
                     completed_rewards.append(episode_reward); episode_reward = 0.0
                     if completed_steps < total_steps:
                         environment = make_environment()
-                        if program_prior is not None: program_prior = load_program_controller(Path(request["priorControllerRoot"]), request["priorController"]); program_prior.reset(seed + episode_index)
+                        if program_prior is not None:
+                            program_prior = load_program_controller(
+                                Path(request["priorControllerRoot"]),
+                                request["priorController"],
+                                compiled_mujoco_runtime_context(
+                                    Path(request["modelPath"]),
+                                    request["compiled"],
+                                ),
+                            )
+                            program_prior.reset(seed + episode_index)
                         residual_gate_scale_state = 0.0
+                        previous_applied_residual_state = None
                         episode_elite_candidates = []
                         episode_elite_admitted = False
-                        observation_map = environment.reset(); observation = environment.vector(observation_map)
-                        episode_recovery_target_satisfied = environment.recovery_target_satisfied()
+                        observation_map = environment.reset()
+                        episode_start_phase = domain_samples[-1].get(
+                            "episodeStartPhase"
+                        )
+                        if episode_start_phase is not None:
+                            if program_prior is None:
+                                raise RuntimeError(
+                                    "Event-centered Training requires a "
+                                    "Program prior"
+                                )
+                            (
+                                observation_map,
+                                program_warmup_steps,
+                            ) = warmup_program_prior_to_mission_phase(
+                                environment,
+                                program_prior,
+                                observation_map,
+                                str(episode_start_phase),
+                                lows,
+                                highs,
+                            )
+                            domain_samples[-1][
+                                "programWarmupSteps"
+                            ] = program_warmup_steps
+                            domain_samples[-1][
+                                "programWarmupSeconds"
+                            ] = float(
+                                program_warmup_steps
+                                * environment.control_dt
+                            )
+                        observation = policy_observation_vector(
+                            observation_map,
+                            request["compiled"]["observationContract"][
+                                "channels"
+                            ],
+                            program_prior,
+                            policy_observation_contract,
+                        )
+                        episode_recovery_target_satisfied = (
+                            environment.recovery_target_satisfied()
+                        )
             with torch.no_grad():
                 normalized = normalizer.normalize(observation); _, next_value, _ = network(torch.from_numpy(normalized).unsqueeze(0)); bootstrap = float(next_value.item())
             advantages = np.zeros(len(batch_rewards), dtype=np.float32); last_advantage = 0.0
@@ -2662,6 +4414,24 @@ class PPOTrainer:
                 "eliteReplayTransitions": len(elite_replay_observations),
                 "eliteReplayEpisodeAdmissions": elite_replay_episode_admissions,
             })
+            if (
+                completed_steps >= next_progress_step
+                or completed_steps == total_steps
+            ):
+                emit_training_progress({
+                    "event": "rollout-complete",
+                    "steps": completed_steps,
+                    "totalSteps": total_steps,
+                    "episodes": len(completed_rewards),
+                    "meanEpisodeReward": metrics[-1][
+                        "meanEpisodeReward"
+                    ],
+                    "activePolicyFraction": metrics[-1][
+                        "activePolicyFraction"
+                    ],
+                })
+                while next_progress_step <= completed_steps:
+                    next_progress_step += progress_step_interval
             if deterministic_checkpoint_config and (
                 completed_steps >= next_checkpoint_step
                 or completed_steps == total_steps
@@ -2670,6 +4440,16 @@ class PPOTrainer:
                 while next_checkpoint_step <= completed_steps:
                     next_checkpoint_step += checkpoint_every_steps
 
+        assert_program_residual_authority(
+            action_transform,
+            completed_steps,
+            sum(curriculum_active_policy_steps),
+        )
+        assert_step_share_curriculum_exposure(
+            curriculum_sampling,
+            curriculum,
+            curriculum_step_counts,
+        )
         deterministic_checkpoint_selection: dict[str, Any] | None = None
         if deterministic_checkpoint_config:
             if (
@@ -2695,28 +4475,62 @@ class PPOTrainer:
                 )
             deterministic_checkpoint_selection = {
                 **deterministic_checkpoint_config,
+                "actorExecution": checkpoint_actor_execution,
                 "trainingBudgetCharged": False,
-                "comparisonOrder": [
-                    "minimumTimeoutFreeMissionsPerScenario",
-                    "timeoutFreeMissionEpisodes",
-                    "minimumCompletedMissionsPerScenario",
-                    "missionCompletedEpisodes",
-                    "minimumRecoveryStableTransitionsPerScenario",
-                    "recoveryStableTransitionCount",
-                    "minimumActorContributedTargetEntryEpisodesPerScenario",
-                    "actorContributedTargetEntryEpisodes",
-                    "minimumActorTargetEntryEpisodesPerScenario",
-                    "actorTargetEntryEpisodes",
-                    "negativeRecoveryRelapseCount",
-                    "negativeMissionPhaseTimeoutEpisodes",
-                    "minimumRecoveryStableProgress",
-                    "meanRecoveryStableProgress",
-                ],
+                "initialProbeSource": (
+                    "warm-start-trust-region-anchor"
+                    if include_warm_start_policy_baseline
+                    else (
+                        "program-step-zero"
+                        if include_initial_program_policy
+                        else None
+                    )
+                ),
+                "comparisonOrder": (
+                    [
+                        "minimumTimeoutFreeMissionsPerScenario",
+                        "timeoutFreeMissionEpisodes",
+                        "minimumCompletedMissionsPerScenario",
+                        "missionCompletedEpisodes",
+                        "minimumRecoveryStableTransitionsPerScenario",
+                        "recoveryStableTransitionCount",
+                        "minimumActorContributedTargetEntryEpisodesPerScenario",
+                        "actorContributedTargetEntryEpisodes",
+                        "minimumActorTargetEntryEpisodesPerScenario",
+                        "actorTargetEntryEpisodes",
+                        "negativeRecoveryRelapseCount",
+                        "negativeMissionPhaseTimeoutEpisodes",
+                        "minimumRecoveryStableProgress",
+                        "meanRecoveryStableProgress",
+                    ]
+                    if deterministic_checkpoint_scope == "complete-mission"
+                    else [
+                        "negativeFallEpisodes",
+                        "minimumSurvivalRate",
+                        "meanSurvivalRate",
+                        "minimumTaskProgressRatio",
+                        "meanTaskProgressRatio",
+                        "minimumDirectedPathEfficiency",
+                        "meanDirectedPathEfficiency",
+                        "negativeMaximumCrossTrackM",
+                        "negativeMeanVelocityError",
+                        "negativeMaximumBodyTiltRad",
+                        "negativeMeanBodyTiltRad",
+                        "negativeMeanStopRootPathM",
+                        "negativeMeanStopAbsoluteYawMotionRad",
+                        "negativeMotionQuality",
+                    ]
+                ),
                 "tieBreak": "earliest-checkpoint",
                 "latestTrainedSteps": completed_steps,
                 "selectedSteps": selected_checkpoint_steps,
                 "selectedProgramEquivalentInitialPolicy": (
-                    selected_checkpoint_steps == 0
+                    include_initial_program_policy
+                    and selected_checkpoint_steps == 0
+                ),
+                "selectedWarmStartEquivalentInitialPolicy": (
+                    include_warm_start_policy_baseline
+                    and selected_checkpoint_steps == 0
                 ),
                 "initialProgramPolicy": (
                     {
@@ -2734,15 +4548,87 @@ class PPOTrainer:
                     if include_initial_program_policy
                     else None
                 ),
+                "initialWarmStartPolicy": (
+                    {
+                        "included": True,
+                        "step": 0,
+                        "semantics": (
+                            "immutable-warm-start-policy-checkpoint"
+                            if warm_start_config.get("checkpoint")
+                            else "immutable-warm-start-policy-head"
+                        ),
+                        "policy": warm_start_config["policy"],
+                        "policyHash": warm_start_config["policyHash"],
+                        "modelHash": warm_start_config["modelHash"],
+                        "normalizerHash": warm_start_config[
+                            "normalizerHash"
+                        ],
+                        "checkpoint": warm_start_config.get("checkpoint"),
+                        "maximumAbsoluteRawActorMean": (
+                            deterministic_checkpoint_candidates[0][
+                                "maximumAbsoluteRawActorMean"
+                            ]
+                        ),
+                    }
+                    if include_warm_start_policy_baseline
+                    else None
+                ),
                 "programSafeSelection": (
                     {
                         "baselineStep": 0,
                         "rule": (
                             "bilateral-complete-mission-dominance-over-program-step-0"
+                            if deterministic_checkpoint_scope
+                            == "complete-mission"
+                            else (
+                                "material-curriculum-balance-dominance-over-program-step-0"
+                                if int(
+                                    deterministic_checkpoint_candidates[0][
+                                        "rank"
+                                    ].get("planarCommandEpisodes", 0)
+                                )
+                                == 0
+                                and int(
+                                    deterministic_checkpoint_candidates[0][
+                                        "rank"
+                                    ].get("yawCommandEpisodes", 0)
+                                )
+                                == 0
+                                else "material-curriculum-locomotion-dominance-over-program-step-0"
+                            )
                         ),
                         "localActorEvidenceCanPromote": False,
                     }
                     if include_initial_program_policy
+                    else None
+                ),
+                "warmStartSafeSelection": (
+                    {
+                        "baselineStep": 0,
+                        "rule": (
+                            "bilateral-complete-mission-dominance-over-warm-start"
+                            if deterministic_checkpoint_scope
+                            == "complete-mission"
+                            else (
+                                "material-curriculum-balance-dominance-over-warm-start"
+                                if int(
+                                    deterministic_checkpoint_candidates[0][
+                                        "rank"
+                                    ].get("planarCommandEpisodes", 0)
+                                )
+                                == 0
+                                and int(
+                                    deterministic_checkpoint_candidates[0][
+                                        "rank"
+                                    ].get("yawCommandEpisodes", 0)
+                                )
+                                == 0
+                                else "material-curriculum-locomotion-dominance-over-warm-start"
+                            )
+                        ),
+                        "localActorEvidenceCanPromote": False,
+                    }
+                    if include_warm_start_policy_baseline
                     else None
                 ),
                 "restoredEarlierCheckpoint": selected_checkpoint_steps
@@ -2750,8 +4636,16 @@ class PPOTrainer:
                 "selectedRank": selected_checkpoint_rank,
                 "candidates": deterministic_checkpoint_candidates,
             }
-        deterministic_mission_probe = (
-            run_deterministic_mission_probe(
+        deterministic_final_probe_source: str | None = None
+        if (
+            progression
+            and deterministic_checkpoint_scope == "complete-mission"
+            and selected_checkpoint_probe is not None
+        ):
+            deterministic_mission_probe = selected_checkpoint_probe
+            deterministic_final_probe_source = "selected-checkpoint-reuse"
+        elif progression:
+            deterministic_mission_probe = run_deterministic_mission_probe(
                 request=request,
                 curriculum=curriculum,
                 network=network,
@@ -2761,15 +4655,48 @@ class PPOTrainer:
                 lows=lows,
                 highs=highs,
                 seed=seed,
+                actor_execution=checkpoint_actor_execution,
+                policy_observation_contract=policy_observation_contract,
             )
-            if progression
-            else None
-        )
+            deterministic_final_probe_source = "post-selection-replay"
+        else:
+            deterministic_mission_probe = None
+        if (
+            deterministic_checkpoint_scope == "curriculum-suite"
+            and selected_checkpoint_probe is not None
+        ):
+            deterministic_curriculum_probe = selected_checkpoint_probe
+            deterministic_final_probe_source = "selected-checkpoint-reuse"
+        elif deterministic_checkpoint_scope == "curriculum-suite":
+            deterministic_curriculum_probe = run_deterministic_mission_probe(
+                request=request,
+                curriculum=curriculum,
+                network=network,
+                normalizer=normalizer,
+                action_transform=action_transform,
+                residual_scale_vector=residual_scale_vector,
+                lows=lows,
+                highs=highs,
+                seed=seed,
+                actor_execution=checkpoint_actor_execution,
+                policy_observation_contract=policy_observation_contract,
+                probes_per_scenario=(
+                    deterministic_checkpoint_probes_per_scenario
+                ),
+            )
+            deterministic_final_probe_source = "post-selection-replay"
+        else:
+            deterministic_curriculum_probe = None
         torch.save(network.state_dict(), output_dir / "model.pt")
-        if action_transform and action_transform.get("kind") == "program-controller-residual":
+        if is_program_controller_residual(action_transform):
             prior_dir = output_dir / "prior"
             shutil.copytree(Path(request["priorControllerRoot"]), prior_dir, ignore=shutil.ignore_patterns(".DS_Store", "__pycache__"))
         write_json(output_dir / "architecture.json", artifact_architecture)
+        if policy_observation_contract is not None:
+            write_json(
+                output_dir / "policy-observation-contract.json",
+                policy_observation_contract,
+            )
         write_json(output_dir / "normalizer.json", {"count": normalizer.count, "mean": normalizer.mean.tolist(), "variance": normalizer.variance.tolist()})
         write_json(output_dir / "training-metrics.json", {
             "updates": metrics, "totalSteps": completed_steps, "episodes": len(completed_rewards),
@@ -2809,8 +4736,18 @@ class PPOTrainer:
                 ),
             } if bilateral_symmetry else None,
             "missionOutcomeActionMode": "stochastic-sampled",
+            "rolloutActorExecution": {
+                "kind": "stochastic-actor-every-transition-v1",
+                "periodSteps": 1,
+                "trainingDecisionSemantics": "one-PPO-decision-per-environment-transition",
+            },
+            "artifactActorExecution": checkpoint_actor_execution,
             "missionOutcomeCoverage": summarize_mission_outcomes(domain_samples),
             "deterministicMissionProbe": deterministic_mission_probe,
+            "deterministicCurriculumProbe": deterministic_curriculum_probe,
+            "deterministicFinalProbeSource": (
+                deterministic_final_probe_source
+            ),
             "deterministicCheckpointSelection": deterministic_checkpoint_selection,
             "warmStart": {
                 "policy": warm_start_config["policy"],
@@ -2821,6 +4758,10 @@ class PPOTrainer:
                 "createdByTrainingRun": warm_start_config[
                     "createdByTrainingRun"
                 ],
+                "checkpoint": warm_start_config.get("checkpoint"),
+                "priorControllerSource": warm_start_config.get(
+                    "priorControllerSource", "project"
+                ),
                 "normalizerMode": warm_start_config["normalizerMode"],
                 "initialWeightsByteIdentical": True,
                 "anchorDistribution": (
@@ -2985,6 +4926,14 @@ class PPOTrainer:
                 str(entry["id"]): {
                     "role": entry["role"],
                     "weight": float(entry["weight"]),
+                    "episodeStartPhase": entry.get(
+                        "episodeStartPhase"
+                    ),
+                    "programWarmupSteps": sum(
+                        int(sample.get("programWarmupSteps", 0))
+                        for sample in domain_samples
+                        if sample["curriculum"] == entry["id"]
+                    ),
                     "targetStepShare": float(weights[index]),
                     "episodesStarted": sum(sample["curriculum"] == entry["id"] for sample in domain_samples),
                     "episodesCompleted": sum(sample["curriculum"] == entry["id"] and sample["completed"] for sample in domain_samples),
@@ -3071,6 +5020,19 @@ class PPOTrainer:
                 for key, sample in mission_phase_samples.items()
             },
         })
+        emit_training_progress({
+            "event": "training-complete",
+            "steps": completed_steps,
+            "totalSteps": total_steps,
+            "episodes": len(completed_rewards),
+            "selectedCheckpointSteps": selected_checkpoint_steps,
+            "restoredEarlierCheckpoint": bool(
+                deterministic_checkpoint_selection
+                and deterministic_checkpoint_selection[
+                    "restoredEarlierCheckpoint"
+                ]
+            ),
+        })
         return {
             "totalSteps": completed_steps,
             "updates": len(metrics),
@@ -3085,6 +5047,12 @@ class PPOTrainer:
                     "selectedProgramEquivalentInitialPolicy"
                 ]
             ),
+            "selectedWarmStartEquivalentInitialPolicy": bool(
+                deterministic_checkpoint_selection
+                and deterministic_checkpoint_selection[
+                    "selectedWarmStartEquivalentInitialPolicy"
+                ]
+            ),
             "restoredEarlierCheckpoint": bool(
                 deterministic_checkpoint_selection
                 and deterministic_checkpoint_selection[
@@ -3094,6 +5062,12 @@ class PPOTrainer:
             "warmStartPolicy": (
                 str(warm_start_config["policy"])
                 if warm_start_config
+                else None
+            ),
+            "warmStartCheckpointSteps": (
+                int(warm_start_config["checkpoint"]["steps"])
+                if warm_start_config
+                and warm_start_config.get("checkpoint")
                 else None
             ),
             "maximumObservedMeanKl": (
@@ -3137,6 +5111,47 @@ def assert_domain_profile_plant_compatible(request: dict[str, Any]) -> None:
             raise RuntimeError(f"Training Domain Profile '{profile['id']}' plantHash does not match compiled Assembly '{request['compiled']['id']}'")
 
 
+def assert_program_residual_authority(
+    action_transform: dict[str, Any] | None,
+    completed_steps: int,
+    active_policy_steps: int,
+) -> None:
+    """Reject a residual training run that never gave its actor control."""
+    if (
+        is_program_controller_residual(action_transform)
+        and completed_steps > 0
+        and active_policy_steps == 0
+    ):
+        gate = action_transform.get("residualGate")
+        raise RuntimeError(
+            "Program residual training completed with zero actor-authority "
+            "steps; no learned action reached the plant. Check the residual "
+            f"gate and prior telemetry before spending another budget: {gate!r}"
+        )
+
+
+def assert_step_share_curriculum_exposure(
+    curriculum_sampling: str,
+    curriculum: list[dict[str, Any]],
+    step_counts: np.ndarray,
+) -> None:
+    """Reject a nominally mixed curriculum that never sampled an entry."""
+    if curriculum_sampling != "step-share" or len(curriculum) <= 1:
+        return
+    missing = [
+        str(entry["id"])
+        for index, entry in enumerate(curriculum)
+        if float(entry.get("weight", 1.0)) > 0.0
+        and int(step_counts[index]) == 0
+    ]
+    if missing:
+        raise RuntimeError(
+            "Step-share curriculum completed without exposing every declared "
+            "entry. Increase the transition budget or shorten the longest "
+            f"episode; unsampled entries: {', '.join(missing)}"
+        )
+
+
 def train(request: dict[str, Any]) -> dict[str, Any]:
     project_dir = Path(request["projectDir"]); trainer_root = Path(request["trainerRoot"]); definition = request["trainer"]
     assert_domain_profile_plant_compatible(request)
@@ -3151,7 +5166,7 @@ def train(request: dict[str, Any]) -> dict[str, Any]:
         if request.get("warmStart")
         else None
     )
-    run_key = hash_json({"runtimeVersion": request["runtimeVersion"], "runtimeSourceHash": request["runtimeSourceHash"], "harnessSourceHash": request["harnessSourceHash"], "harnessDependencyLockHash": request["harnessDependencyLockHash"], "mujocoVersion": mujoco.__version__, "torchVersion": torch.__version__, "assemblyHash": request["compiled"]["assemblyHash"], "plantHash": request["compiled"]["plantHash"], "trainerHash": request["trainerHash"], "priorControllerHash": request.get("priorControllerHash"), "warmStart": warm_start_identity, "domainProfile": request.get("domainProfile"), "domainProfileHash": request.get("domainProfileHash"), "domainProfileEvidenceHash": request.get("domainProfileEvidenceHash"), "training": request["training"], "task": request.get("task"), "scenarios": request.get("scenarios"), "curriculum": request.get("curriculum"), "progression": request.get("progression"), "seed": request["seed"], "dependencyLockHash": request["dependencyLockHash"]})
+    run_key = hash_json({"runtimeVersion": request["runtimeVersion"], "trainingSourceHash": request["trainingSourceHash"], "harnessDependencyLockHash": request["harnessDependencyLockHash"], "mujocoVersion": mujoco.__version__, "torchVersion": torch.__version__, "assemblyHash": request["compiled"]["assemblyHash"], "plantHash": request["compiled"]["plantHash"], "trainerHash": request["trainerHash"], "priorControllerHash": request.get("priorControllerHash"), "warmStart": warm_start_identity, "domainProfile": request.get("domainProfile"), "domainProfileHash": request.get("domainProfileHash"), "domainProfileEvidenceHash": request.get("domainProfileEvidenceHash"), "training": request["training"], "task": request.get("task"), "scenarios": request.get("scenarios"), "curriculum": request.get("curriculum"), "progression": request.get("progression"), "seed": request["seed"], "dependencyLockHash": request["dependencyLockHash"]})
     training_run_id = f"training-{run_key[:16]}"; training_run = project_dir / "training-runs" / training_run_id
     if (training_run / "manifest.json").exists(): return {**json.loads((training_run / "result.json").read_text()), "artifactPath": str(training_run), "cached": True}
     policy_result: dict[str, Any] = {}
@@ -3161,9 +5176,23 @@ def train(request: dict[str, Any]) -> dict[str, Any]:
         work = directory / "work"; work.mkdir()
         started = time.time(); training_metrics = trainer.train(request, work); elapsed = time.time() - started
         model_hash = hash_file(work / "model.pt")
+        architecture = json.loads((work / "architecture.json").read_text())
+        artifact_hash_kind = "file-bytes-v1"
+        architecture_hash = hash_file(work / "architecture.json")
+        policy_observation = architecture.get("policyObservation")
+        policy_observation_hash = (
+            hash_file(work / "policy-observation-contract.json")
+            if policy_observation is not None
+            else None
+        )
+        checkpoint_set_hash = (
+            hash_directory(work / "checkpoints")
+            if (work / "checkpoints").exists()
+            else None
+        )
         observation_hash = hash_json(request["compiled"]["observationContract"]); action_hash = hash_json(request["compiled"]["actionContract"])
         warm_start = request.get("warmStart") or {}
-        policy_identity = {"runtimeVersion": request["runtimeVersion"], "runtimeSourceHash": request["runtimeSourceHash"], "harnessSourceHash": request["harnessSourceHash"], "harnessDependencyLockHash": request["harnessDependencyLockHash"], "mujocoVersion": mujoco.__version__, "torchVersion": torch.__version__, "trainerHash": request["trainerHash"], "priorControllerHash": request.get("priorControllerHash"), "warmStartPolicyId": warm_start.get("policy"), "warmStartPolicyHash": warm_start.get("policyHash"), "warmStartModelHash": warm_start.get("modelHash"), "warmStartNormalizerHash": warm_start.get("normalizerHash"), "domainProfileId": request["domainProfile"]["id"] if request.get("domainProfile") else None, "domainProfileHash": request.get("domainProfileHash"), "domainProfileEvidenceHash": request.get("domainProfileEvidenceHash"), "trainingHash": hash_json(request["training"]), "assemblyHash": request["compiled"]["assemblyHash"], "executionHash": request["compiled"]["executionHash"], "modelXmlHash": request["compiled"]["modelHash"], "plantHash": request["compiled"]["plantHash"], "catalogHash": request["compiled"]["catalogHash"], "observationContractHash": observation_hash, "actionContractHash": action_hash, "taskHash": hash_json(request["task"]) if request.get("task") else None, "scenarioHashes": [hash_json(item) for item in request.get("scenarios", [])], "curriculumHash": hash_json(request["curriculum"]) if request.get("curriculum") else None, "progressionHash": hash_json(request["progression"]) if request.get("progression") else None, "seed": request["seed"], "budget": request["training"]["totalSteps"], "dependencyLockHash": request["dependencyLockHash"], "modelHash": model_hash}
+        policy_identity = {"runtimeVersion": request["runtimeVersion"], "trainingSourceHash": request["trainingSourceHash"], "harnessDependencyLockHash": request["harnessDependencyLockHash"], "mujocoVersion": mujoco.__version__, "torchVersion": torch.__version__, "trainerHash": request["trainerHash"], "priorControllerHash": request.get("priorControllerHash"), "warmStartPolicyId": warm_start.get("policy"), "warmStartPolicyHash": warm_start.get("policyHash"), "warmStartModelHash": warm_start.get("modelHash"), "warmStartNormalizerHash": warm_start.get("normalizerHash"), "warmStartCheckpointSteps": (warm_start.get("checkpoint") or {}).get("steps"), "warmStartCheckpointHash": (warm_start.get("checkpoint") or {}).get("checkpointHash"), "domainProfileId": request["domainProfile"]["id"] if request.get("domainProfile") else None, "domainProfileHash": request.get("domainProfileHash"), "domainProfileEvidenceHash": request.get("domainProfileEvidenceHash"), "trainingHash": hash_json(request["training"]), "assemblyHash": request["compiled"]["assemblyHash"], "executionHash": request["compiled"]["executionHash"], "modelXmlHash": request["compiled"]["modelHash"], "plantHash": request["compiled"]["plantHash"], "catalogHash": request["compiled"]["catalogHash"], "observationContractHash": observation_hash, "policyArtifactHashKind": artifact_hash_kind, "policyObservationHash": policy_observation_hash, "architectureHash": architecture_hash, "actionContractHash": action_hash, "taskHash": hash_json(request["task"]) if request.get("task") else None, "scenarioHashes": [hash_json(item) for item in request.get("scenarios", [])], "curriculumHash": hash_json(request["curriculum"]) if request.get("curriculum") else None, "progressionHash": hash_json(request["progression"]) if request.get("progression") else None, "seed": request["seed"], "budget": request["training"]["totalSteps"], "dependencyLockHash": request["dependencyLockHash"], "modelHash": model_hash, "checkpointSetHash": checkpoint_set_hash}
         policy_id = f"{request['training']['id']}-{hash_json(policy_identity)[:16]}"; policy_dir = project_dir / "policies" / policy_id
         reuse_policy = False
         if policy_dir.exists():
@@ -3173,7 +5202,14 @@ def train(request: dict[str, Any]) -> dict[str, Any]:
 
         def policy_writer(target: Path) -> None:
             for name in ["model.pt", "architecture.json", "normalizer.json", "training-metrics.json"]: shutil.copy2(work / name, target / name)
+            if policy_observation is not None:
+                shutil.copy2(
+                    work / "policy-observation-contract.json",
+                    target / "policy-observation-contract.json",
+                )
             if (work / "prior").exists(): shutil.copytree(work / "prior", target / "prior")
+            if (work / "checkpoints").exists():
+                shutil.copytree(work / "checkpoints", target / "checkpoints")
             write_json(target / "observation-contract.json", request["compiled"]["observationContract"]); write_json(target / "action-contract.json", request["compiled"]["actionContract"])
             write_json(target / "training-config.json", request["training"]); write_json(target / "source-hashes.json", request["sourceHashes"])
             if request.get("domainProfile"):

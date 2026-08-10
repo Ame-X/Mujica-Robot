@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-airborne-contact-parameter-ppo",
+  "name": "Solo12 bounded airborne contact-parameter PPO",
+  "kind": "ppo",
+  "entry": "trainer.py",
+  "model": "model.py"
+}

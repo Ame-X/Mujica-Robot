@@ -1,7 +1,7 @@
-import { cp, readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { atomicDirectory, hashJson, listWorkspaceProjects, loadDevelopmentCharter, loadWorkspace, sha256, writeJson } from "@mujica/core";
-import { writeStudioSnapshot } from "./snapshot";
+import { linkDerivedTree, pruneWorkspaceStudioCache, writeStudioSnapshot } from "./snapshot";
 import { currentDevelopmentReview, currentDevelopmentWorkOrder } from "./snapshot";
 
 async function exists(path: string): Promise<boolean> {
@@ -137,18 +137,37 @@ const initial=S.projects.find(item=>item.isDefault&&item.studio)||S.projects.fin
 </script></body></html>`;
 }
 
-export async function writeWorkspaceStudioSnapshot(workspaceDirectory: string) {
+export async function writeWorkspaceStudioSnapshot(
+  workspaceDirectory: string,
+  options: { studioRoot?: string } = {},
+) {
   const workspace = await loadWorkspace(workspaceDirectory);
   const snapshot = await buildWorkspaceStudioSnapshot(workspace.rootDir);
   const snapshotHash = hashJson(snapshot);
   const id = `workspace-studio-${snapshotHash.slice(0, 16)}`;
-  const target = join(workspace.rootDir, ".mujica", "studio", id);
+  const studioRoot = resolve(
+    options.studioRoot
+      ?? process.env.MUJICA_WORKSPACE_STUDIO_ROOT
+      ?? join(workspace.rootDir, ".mujica", "studio"),
+  );
+  const target = join(studioRoot, id);
   if (!(await exists(join(target, "snapshot.json")))) await atomicDirectory(target, async (directory) => {
     await writeJson(join(directory, "snapshot.json"), snapshot);
     for (const project of snapshot.projects) if (project.studio) {
-      await cp(project.studio.sourcePath, join(directory, "projects", project.id), { recursive: true });
+      await linkDerivedTree(project.studio.sourcePath, join(directory, "projects", project.id));
     }
     await Bun.write(join(directory, "index.html"), workspaceHtml(snapshot));
   });
-  return { id, path: target, indexPath: join(target, "index.html"), snapshot };
+  await writeJson(join(studioRoot, "current-workspace.json"), { version: 1, id });
+  const openPath = join(studioRoot, "workspace-open.html");
+  await Bun.write(openPath, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'"><title>Mujica Workspace</title></head><body><script>location.replace("./${id}/index.html"+location.hash)</script></body></html>`);
+  const retention = await pruneWorkspaceStudioCache(studioRoot, { preserve: [id], measure: false });
+  return {
+    id,
+    path: target,
+    indexPath: join(target, "index.html"),
+    openPath,
+    retention,
+    snapshot,
+  };
 }

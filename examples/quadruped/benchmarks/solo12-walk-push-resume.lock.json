@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "runtimeVersion": "0.2.0",
+  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
+  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "benchmarkId": "solo12-walk-push-resume",
+  "benchmarkHash": "f2cf1f49adff4a7588ecd3ecbd68f13bc5f4474c3b710d6b147c30f1c1afb7f1",
+  "baselineAssemblyHash": "f77b441411c25e75769489c0514eb9ec1d6075c642237b5fba79e20afb9e9a66",
+  "baselineControllerHash": "3bdd43ee5c318f8c654eb62ceb9ba7b6ebfab6acfd53bc37df21d89c56822c04",
+  "objectiveHash": "c6986aa89429138752b967f11a20adf0cc42cb0ad0f0886e3587b8cb9c408fe4",
+  "cases": [
+    {
+      "id": "push-forward",
+      "taskHash": "5ad7360c5bba3a684b608a2650ff69fba1fb0b7322fa3557340025f14a185d75",
+      "scenarioHash": "30403732aebb349154247cf9ea436ce92f1429927488662eaf67dbd5a3c81b59",
+      "seed": 2901,
+      "weight": 1
+    },
+    {
+      "id": "push-backward",
+      "taskHash": "5ad7360c5bba3a684b608a2650ff69fba1fb0b7322fa3557340025f14a185d75",
+      "scenarioHash": "37435b596f89a6fff4f67fdadc446e698148d913736e8c96622e9e224acbc5a1",
+      "seed": 2902,
+      "weight": 1
+    },
+    {
+      "id": "push-left",
+      "taskHash": "5ad7360c5bba3a684b608a2650ff69fba1fb0b7322fa3557340025f14a185d75",
+      "scenarioHash": "5aee145f6223a2e3db3ba6610e83de7c61b0aab7e810f783e5e617f4e0ea7b72",
+      "seed": 2903,
+      "weight": 1.5
+    },
+    {
+      "id": "push-right",
+      "taskHash": "5ad7360c5bba3a684b608a2650ff69fba1fb0b7322fa3557340025f14a185d75",
+      "scenarioHash": "0e03882aa0762a0fe3916121cbc5d53c70b9c888197936d8c18e6d8f8622c211",
+      "seed": 2904,
+      "weight": 1.5
+    }
+  ],
+  "lockHash": "1ce91f1b35626523dabf1e73d0db2faf1f3afdf2435f35a0b3ce633a1f24bb1b"
+}

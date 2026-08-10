@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "id": "solo12-running-torque-feasible-rank-priority-wbc",
+  "name": "Solo12 torque-feasible rank-priority recovery WBC",
+  "program": "research/solo12-running-torque-feasible-rank-priority-wbc/program.md",
+  "benchmark": "solo12-support-phase-impact-robustness",
+  "regressions": [
+    "solo12-robust-speed-mission",
+    "solo12-locomotion-envelope",
+    "solo12-command-foundation",
+    "solo12-disturbance-standing",
+    "solo12-readable-locomotion",
+    "solo12-walk-push-resume"
+  ],
+  "screening": {
+    "cases": [
+      "lateral-nominal-support-phase",
+      "loaded-backward-support-phase",
+      "slippery-tilted-support-phase",
+      "slippery-loaded-diagonal-gap"
+    ],
+    "policy": "reject-on-gate-regression-or-protected-failure"
+  },
+  "execution": {
+    "kind": "controller",
+    "assembly": "solo12-informed",
+    "controller": "solo12-running-analytic"
+  },
+  "editable": {
+    "paths": [
+      "controllers/solo12-running-analytic/controller.py",
+      "controllers/solo12-running-analytic/trajectory_trot.py",
+      "controllers/solo12-running-analytic/controller.json"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 1,
+    "maxWallClockSeconds": 1800
+  },
+  "minimumImprovement": 0.01,
+  "promotion": "robot-revision"
+}
