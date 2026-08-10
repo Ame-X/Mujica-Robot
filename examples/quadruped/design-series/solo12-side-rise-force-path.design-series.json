@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "id": "solo12-side-rise-force-path",
+  "name": "Solo12 retained side-support and rise hand-off series",
+  "stage": "self-righting",
+  "study": "embodiment-first-recovery",
+  "candidate": "solo12-active-roll-spine",
+  "experiments": [
+    {
+      "probe": "design-probe-a9e21027127788b1",
+      "hypothesis": "An actively driven roll waist plus the retained 1.25 rad side plant creates a safe long-dwell four-foot support wedge from either side fall.",
+      "interventionClass": "active-roll-support-wedge",
+      "surface": "design",
+      "disposition": "retain",
+      "sourceEvidence": "result-only",
+      "resultEvidence": {
+        "resultHash": "2cfb3d9716c2de48259b752f77f7a1b8eec5e5b03171e8aefa59b20e0816a0b7",
+        "controller": "solo12-active-spine-recovery-probe",
+        "controllerHash": null,
+        "outcome": "PARTIAL_DYNAMIC_MECHANISM_OBSERVED",
+        "gatePassed": false,
+        "scenarios": [
+          {
+            "scenario": "solo12-fallen-left",
+            "fourFootSupportDwellSeconds": 6.5100000000010585,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.27835169080135913,
+            "finalBodyTiltRad": 0.4475543115100148,
+            "finalBaseHeightM": 0.10319884398248463
+          },
+          {
+            "scenario": "solo12-fallen-right",
+            "fourFootSupportDwellSeconds": 6.49400000000106,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.2783560521858329,
+            "finalBodyTiltRad": 0.4477982670032537,
+            "finalBaseHeightM": 0.10323227151595865
+          }
+        ]
+      }
+    },
+    {
+      "probe": "design-probe-51ed9e2c0f93e27c",
+      "hypothesis": "A strict support-count gate can preserve the side wedge while admitting the rise transition only after sufficient contact.",
+      "interventionClass": "hard-support-gating",
+      "surface": "controller",
+      "disposition": "revert",
+      "sourceEvidence": "result-only",
+      "resultEvidence": {
+        "resultHash": "5321c4ee70d5389797924877f052cea42dc9d2df54f149da00318c0b205665cc",
+        "controller": "solo12-active-spine-recovery-probe",
+        "controllerHash": null,
+        "outcome": "PARTIAL_DYNAMIC_MECHANISM_OBSERVED",
+        "gatePassed": false,
+        "scenarios": [
+          {
+            "scenario": "solo12-fallen-left",
+            "fourFootSupportDwellSeconds": 0.06399999999999295,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.27835169080135913,
+            "finalBodyTiltRad": 0.43601790818626346,
+            "finalBaseHeightM": 0.10295637730951757
+          },
+          {
+            "scenario": "solo12-fallen-right",
+            "fourFootSupportDwellSeconds": 0.06599999999999273,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.2783560521858329,
+            "finalBodyTiltRad": 0.43603408200531313,
+            "finalBaseHeightM": 0.10299543723918529
+          }
+        ]
+      }
+    },
+    {
+      "probe": "design-probe-a2b773a6da882fea",
+      "hypothesis": "Relaxing the support gate and interpolating toward the nominal standing joint posture can convert the retained crouch into a stable stand.",
+      "interventionClass": "nominal-joint-extension",
+      "surface": "controller",
+      "disposition": "revert",
+      "sourceEvidence": "result-only",
+      "resultEvidence": {
+        "resultHash": "f5475865c6c69b8e899fe6345d993cb2c4d190f34c61f5b935599f8c29106f9b",
+        "controller": "solo12-active-spine-recovery-probe",
+        "controllerHash": null,
+        "outcome": "PARTIAL_DYNAMIC_MECHANISM_OBSERVED",
+        "gatePassed": false,
+        "scenarios": [
+          {
+            "scenario": "solo12-fallen-left",
+            "fourFootSupportDwellSeconds": 0.20200000000004437,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.27835169080135913,
+            "finalBodyTiltRad": 0.39505248787493835,
+            "finalBaseHeightM": 0.08963206172448418
+          },
+          {
+            "scenario": "solo12-fallen-right",
+            "fourFootSupportDwellSeconds": 0.23800000000007948,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.2783560521858329,
+            "finalBodyTiltRad": 0.39499207020238253,
+            "finalBaseHeightM": 0.08962297363909613
+          }
+        ]
+      }
+    },
+    {
+      "probe": "design-probe-bf68c418a3404bba",
+      "hypothesis": "Measured foot-force imbalance can centre load during the support-to-rise hand-off without losing the retained mechanism.",
+      "interventionClass": "force-gated-centering",
+      "surface": "controller",
+      "disposition": "revert",
+      "sourceEvidence": "result-only",
+      "resultEvidence": {
+        "resultHash": "96fae9ac17b37cf276f711cd3ea8ae07efaa3f12b59418b762e3e44cb2d2d0e7",
+        "controller": "solo12-active-spine-recovery-probe",
+        "controllerHash": null,
+        "outcome": "PARTIAL_DYNAMIC_MECHANISM_OBSERVED",
+        "gatePassed": false,
+        "scenarios": [
+          {
+            "scenario": "solo12-fallen-left",
+            "fourFootSupportDwellSeconds": 0.2920000000000975,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.27835169080135913,
+            "finalBodyTiltRad": 0.43507190753253167,
+            "finalBaseHeightM": 0.095620404677584
+          },
+          {
+            "scenario": "solo12-fallen-right",
+            "fourFootSupportDwellSeconds": 0.32800000000010954,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.2783560521858329,
+            "finalBodyTiltRad": 0.4345052380890252,
+            "finalBaseHeightM": 0.09563756829012947
+          }
+        ]
+      }
+    },
+    {
+      "probe": "design-probe-f4c40c9aed5d8feb",
+      "hypothesis": "A force-feedback hand-off with a gradual body-centering target can create vertical rise authority from the retained side support.",
+      "interventionClass": "force-feedback-handoff",
+      "surface": "controller",
+      "disposition": "revert",
+      "sourceEvidence": "result-only",
+      "resultEvidence": {
+        "resultHash": "901ea8906e7f8ad89f45aa79e4e974a66e8aec6f061fef8d6d8312222ca6b23b",
+        "controller": "solo12-active-spine-recovery-probe",
+        "controllerHash": null,
+        "outcome": "PARTIAL_DYNAMIC_MECHANISM_OBSERVED",
+        "gatePassed": false,
+        "scenarios": [
+          {
+            "scenario": "solo12-fallen-left",
+            "fourFootSupportDwellSeconds": 0.2920000000000975,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.27835169080135913,
+            "finalBodyTiltRad": 0.4297057932659954,
+            "finalBaseHeightM": 0.09664865702684311
+          },
+          {
+            "scenario": "solo12-fallen-right",
+            "fourFootSupportDwellSeconds": 0.32800000000010954,
+            "disallowedCollisionSteps": 0,
+            "minimumJointLimitMarginRad": 0.2783560521858329,
+            "finalBodyTiltRad": 0.4279349193258902,
+            "finalBaseHeightM": 0.09663987519878409
+          }
+        ]
+      }
+    }
+  ],
+  "retainedProbe": "design-probe-a9e21027127788b1",
+  "exhaustedInterventionClasses": [
+    "hard-support-gating",
+    "nominal-joint-extension",
+    "force-gated-centering",
+    "force-feedback-handoff"
+  ],
+  "protectedMechanism": {
+    "requiredScenarios": [
+      "solo12-fallen-left",
+      "solo12-fallen-right"
+    ],
+    "minimumFourFootSupportDwellSeconds": 6.4,
+    "maximumDisallowedCollisionSteps": 0,
+    "minimumJointLimitMarginRad": 0.27
+  },
+  "route": {
+    "nextDevelopmentEmphasis": "design-reassessment",
+    "nextSurface": "design",
+    "rationale": "The active waist and 1.25 rad plant already create safe long-dwell side support, but four physically distinct Controller hand-off representations all lose height or support before standing. Preserve that wedge and change the side-rise geometry, roll authority, or vertical force path before spending another generic Controller or RL budget.",
+    "switchCondition": "Return to balanced Controller work only when a source-frozen Probe preserves at least 6.4 seconds of bilateral side support while final height rises above the retained witness and final tilt falls below it without collision or joint-margin regression.",
+    "trainingAuthorized": false
+  },
+  "authorityBoundary": {
+    "prioritization": "derived-experiment-series",
+    "capabilityAcceptance": "none",
+    "promotion": "locked-judge-only"
+  }
+}

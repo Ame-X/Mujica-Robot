@@ -1,7 +1,7 @@
 {
   "name": "@mujica/studio",
   "version": "0.1.0",
-  "description": "Read-only evidence debugger for Mujica robot projects",
+  "description": "Interactive local simulation workbench and historical evidence debugger for Mujica robot projects",
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",

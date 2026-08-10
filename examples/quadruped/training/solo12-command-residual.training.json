@@ -1,0 +1,83 @@
+{
+  "version": 2,
+  "id": "solo12-command-residual",
+  "name": "Solo12 phase-command program residual policy",
+  "assembly": "solo12-informed",
+  "trainer": "solo12-command-residual-ppo",
+  "priorController": "solo12-command-crawl",
+  "curriculumSampling": "step-share",
+  "curriculum": [
+    {
+      "id": "forward-skill",
+      "role": "skill",
+      "task": "solo12-forward-walk",
+      "scenarios": [
+        "nominal"
+      ],
+      "weight": 1
+    },
+    {
+      "id": "reverse-skill",
+      "role": "skill",
+      "task": "solo12-command-reverse",
+      "scenarios": [
+        "nominal"
+      ],
+      "weight": 1
+    },
+    {
+      "id": "lateral-skill",
+      "role": "skill",
+      "task": "solo12-command-lateral",
+      "scenarios": [
+        "nominal"
+      ],
+      "weight": 1
+    },
+    {
+      "id": "yaw-skill",
+      "role": "skill",
+      "task": "solo12-command-yaw",
+      "scenarios": [
+        "nominal"
+      ],
+      "weight": 1
+    },
+    {
+      "id": "integrated-tour",
+      "role": "mission",
+      "task": "solo12-command-tour",
+      "scenarios": [
+        "nominal",
+        "solo12-command-delay",
+        "solo12-command-disturbance"
+      ],
+      "weight": 2
+    }
+  ],
+  "promotionBenchmark": "solo12-command-foundation",
+  "totalSteps": 16384,
+  "rolloutSteps": 512,
+  "epochs": 3,
+  "minibatchSize": 128,
+  "learningRate": 0.00015,
+  "gamma": 0.995,
+  "gaeLambda": 0.97,
+  "clipRatio": 0.15,
+  "entropyCoefficient": 0.0002,
+  "residualScale": 0.08,
+  "residualPenalty": 0.2,
+  "qualityReward": {
+    "jointAcceleration": 0.01,
+    "bodyAngularAcceleration": 0.02,
+    "actionSlew": 0.02,
+    "actuatorSaturation": 0.05,
+    "footSlip": 0.1,
+    "footImpact": 0.05
+  },
+  "missionReward": {
+    "commandProgress": 6,
+    "velocityTracking": 2,
+    "stopStability": 2
+  }
+}

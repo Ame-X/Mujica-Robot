@@ -6,6 +6,7 @@
   "components": [
     { "id": "body-imu", "component": "body-imu", "mount": "torso-sensor" },
     { "id": "motion-command-input", "component": "motion-command-input", "mount": "torso-sensor" },
-    { "id": "foot-force-kit", "component": "foot-force-sensor", "mount": "foot-array" }
+    { "id": "foot-force-kit", "component": "foot-force-sensor", "mount": "foot-array" },
+    { "id": "self-collision-proximity", "component": "self-collision-proximity", "mount": "torso-sensor" }
   ]
 }

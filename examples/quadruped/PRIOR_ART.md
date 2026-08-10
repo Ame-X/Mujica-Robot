@@ -19,14 +19,17 @@ license boundaries, is in `prior-art-study.json`.
 
 ## What was actually inspected
 
-Six references were checked against primary repositories, and all six
-repositories were shallow-cloned outside the workspace:
+Seven repository references were checked at exact commits. Six were
+shallow-cloned outside the workspace; Barkour was inspected from its exact
+remote source tree after a bounded clone transfer failed. Two primary research
+papers were added for the self-righting capability mechanism:
 
 | Reference | What is genuinely available | License finding | Use in Mujica |
 | --- | --- | --- | --- |
 | ODRI Solo12 hardware | 12-DoF mechanics, actuator modules, electronics, build/calibration docs, STL/SolidWorks/STEP assets, BOM | BSD-3-Clause at the inspected repo root | Primary physical architecture |
 | ODRI `robot_properties_solo` | Solo12 Xacro/URDF, meshes, configuration, PyBullet/Pinocchio wrapper | BSD-3-Clause | Primary kinematic/model reference |
 | MuJoCo Menagerie Go2 | MuJoCo/MJX MJCF, meshes, conversion and contact notes | BSD-3-Clause for `unitree_go2` specifically | MuJoCo modeling-quality reference only |
+| Google DeepMind Barkour vB | 12-DoF robot, PCBA sources, firmware, calibration, assembly/safety docs, linked CAD and MuJoCo/MJX model | Apache-2.0 software; CC BY-NC non-software materials | Whole-system integration and modeling reference only |
 | mjbots quad | Physical parts, simulator, controller, configs, maintenance and web operation | Root Apache-2.0, but README says “most files”; copy boundary is partial | Whole-system integration reference |
 | Stanford Doggo | 2-DoF five-bar quasi-direct-drive design, electronics, linked CAD/code, paper | MIT for root repo; linked assets/submodules need separate checks | Powertrain and agility reference |
 | Stanford Pupper v1 | Readable gait/stance/swing/IK/hardware software | MIT for root repo; design assets are external; project is EOL | Educational Controller reference |
@@ -35,6 +38,20 @@ The most important negative finding is that a licensed simulation description
 is not open hardware. Menagerie's Go2 assets can teach us how a mature MuJoCo
 model is structured, but they do not establish manufacturing CAD, electronics,
 or a legally reusable commercial robot architecture.
+
+The targeted self-righting refresh also changed the technical question.
+[ANYmal's published recovery system](https://arxiv.org/abs/1901.07517)
+returned a 12-DoF quadruped from arbitrary fallen configurations in under five
+seconds with more than 97 percent success over more than 100 falls. It used leg
+swing momentum, multiple ground contacts, a separate stand-up behavior, and
+recovery-specific state estimation. This is evidence that a rigid 12-DoF torso
+is not automatically incapable; it is not evidence that the present Solo12
+geometry, torque envelope, or Controller has the same transition.
+
+[Ground self-righting research](https://arxiv.org/abs/2402.16747) further
+frames recovery as a morphology-dependent potential-energy barrier. The next
+probe must therefore measure a continuous force/contact path and closest-
+to-upright state, not merely find a static pose with a foot touching the floor.
 
 ## Decision
 
@@ -56,6 +73,13 @@ wholesale. No third-party code, CAD, mesh, image, or model has been added in
 this study. If a later Design Study needs an exact upstream asset, it first
 adds path-level provenance, license, attribution, and modification records.
 
+Barkour is now the strongest inspected whole-system reference, but not the
+selected fork. Its software and non-software assets have different licenses,
+and its CAD is externally hosted. We should copy its standard of evidence—
+calibration, PCBA, safety, assembly, MuJoCo and ML continuity—without silently
+copying restricted materials. Solo12 remains the cleaner BSD-grounded physical
+architecture reference.
+
 Doggo remains useful for quasi-direct-drive reasoning but its planar 2-DoF legs
 are not the default for omnidirectional motion. Pupper is useful for readable
 deterministic control probes, not morphology. mjbots is the best integration
@@ -74,7 +98,9 @@ The next embodiment Plan should:
    torso clearance, and plausible external moment paths;
 4. show the resulting forms to a human before choosing the baseline;
 5. compare against the old demo with identical static probes;
-6. run bounded deterministic dynamic probes only after the static design gate
+6. test the ANYmal-style leg-swing and multi-contact mechanism with a readable,
+   bounded Controller before proposing another joint;
+7. run bounded deterministic dynamic probes only after the static design gate
    passes.
 
 RL remains paused. A better policy cannot manufacture a missing joint, contact,

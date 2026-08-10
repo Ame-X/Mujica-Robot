@@ -139,3 +139,9 @@ export function reactStudioHtml(manifest: {
 </body>
 </html>`;
 }
+
+export function liveStudioHtml(
+  manifest: Record<string, unknown> & { project: { name: string } },
+): string {
+  return reactStudioHtml(manifest);
+}

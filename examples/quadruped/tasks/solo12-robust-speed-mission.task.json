@@ -1,0 +1,177 @@
+{
+  "version": 8,
+  "id": "solo12-robust-speed-mission",
+  "name": "Start, accelerate, absorb an in-motion impact, recover, resume, decelerate, and stop",
+  "durationSeconds": 20,
+  "controlHz": 1000,
+  "healthyHeight": [0.12, 0.35],
+  "terminateOnFall": false,
+  "compatibleAssemblies": ["solo12-informed"],
+  "missionPhases": [
+    {
+      "id": "start",
+      "name": "Hold before launch",
+      "intent": "operate",
+      "requiredCapabilities": ["controlled-start"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 1
+      }
+    },
+    {
+      "id": "launch",
+      "name": "Launch into a readable gait",
+      "intent": "operate",
+      "requiredCapabilities": ["controlled-start", "speed-conditioned-locomotion"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.12, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 2
+      }
+    },
+    {
+      "id": "accelerate",
+      "name": "Accelerate to the middle of the envelope",
+      "intent": "operate",
+      "requiredCapabilities": ["acceleration", "speed-conditioned-locomotion"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.2, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 2
+      }
+    },
+    {
+      "id": "fast-approach",
+      "name": "Reach fast trot before the held-out impact",
+      "intent": "operate",
+      "requiredCapabilities": ["acceleration", "fast-trot", "airborne-running-trot"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.28, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "external-push-start",
+        "timeoutSeconds": 2
+      }
+    },
+    {
+      "id": "impact",
+      "name": "Preserve the fast command while the external force acts",
+      "intent": "disturbance",
+      "requiredCapabilities": ["impact-tolerance"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.28, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "external-push-end",
+        "timeoutSeconds": 0.25
+      }
+    },
+    {
+      "id": "recover",
+      "name": "Reject the impact without abandoning the fast gait",
+      "intent": "recover",
+      "requiredCapabilities": ["disturbance-recovery", "in-motion-impact-rejection"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.28, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "recovery-stable",
+        "timeoutSeconds": 2
+      }
+    },
+    {
+      "id": "resume-fast",
+      "name": "Resume fast trot after physical stabilization",
+      "intent": "resume",
+      "requiredCapabilities": ["mission-resumption", "fast-trot", "airborne-running-trot"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.28, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 3
+      }
+    },
+    {
+      "id": "decelerate",
+      "name": "Decelerate from fast trot",
+      "intent": "resume",
+      "requiredCapabilities": ["deceleration"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.18, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 3
+      }
+    },
+    {
+      "id": "crawl",
+      "name": "Enter the low-speed approach",
+      "intent": "resume",
+      "requiredCapabilities": ["deceleration", "speed-conditioned-locomotion"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.08, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 2
+      }
+    },
+    {
+      "id": "stop",
+      "name": "Brake and hold the final stop",
+      "intent": "stop",
+      "requiredCapabilities": ["controlled-stop"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 2.5
+      }
+    }
+  ],
+  "recoveryTarget": {
+    "minimumBaseHeightM": 0.2,
+    "maximumBodyTiltRad": 0.14,
+    "maximumLinearSpeedMps": 0.4,
+    "maximumAngularSpeedRadPerSec": 0.25,
+    "maximumPlanarTrackingErrorMps": 0.08,
+    "maximumYawRateTrackingErrorRadPerSec": 0.15,
+    "measurementWindowSeconds": 0.5,
+    "holdSeconds": 0.1
+  },
+  "recoveryRelapse": {
+    "minimumBaseHeightM": 0.18,
+    "maximumBodyTiltRad": 0.35,
+    "holdSeconds": 0.1
+  }
+}

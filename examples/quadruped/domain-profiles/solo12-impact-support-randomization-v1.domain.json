@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "solo12-impact-support-randomization-v1",
+  "name": "Solo12 impact timing and support-phase exploration envelope",
+  "provenance": {
+    "kind": "synthetic",
+    "evidence": null,
+    "notes": "Training-only envelope designed to vary impact time across the gait cycle while retaining modest plant and direction variation. The locked diagonal-gap case remains held out and promotion authority stays with the independent Benchmark."
+  },
+  "parameters": {
+    "bodyMassScale": {
+      "minimum": 0.96,
+      "maximum": 1.04
+    },
+    "jointDampingScale": {
+      "minimum": 0.9,
+      "maximum": 1.1
+    },
+    "actuatorStrengthScale": {
+      "minimum": 0.95,
+      "maximum": 1.05
+    },
+    "frictionScale": {
+      "minimum": 0.9,
+      "maximum": 1.1
+    },
+    "observationNoiseStd": {
+      "minimum": 0,
+      "maximum": 0.001
+    },
+    "actuatorDelayJitterSteps": {
+      "minimum": 0,
+      "maximum": 0
+    },
+    "pushTimeOffsetSeconds": {
+      "minimum": -0.35,
+      "maximum": 0.35
+    },
+    "pushForceScale": {
+      "minimum": 0.85,
+      "maximum": 1.15
+    },
+    "pushDirectionJitterRad": {
+      "minimum": -0.25,
+      "maximum": 0.25
+    }
+  }
+}

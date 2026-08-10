@@ -14,9 +14,9 @@ from typing import Any
 import mujoco
 import numpy as np
 
-from .controllers import load_policy_controller, load_program_controller
+from .controllers import compiled_mujoco_runtime_context, load_policy_controller, load_program_controller
+from .geometry import quaternion_body_tilt
 from .io import atomic_directory, hash_file, hash_json, sha256_bytes, write_json
-from .simulation import quaternion_body_tilt
 
 
 PROTOCOL = "stdio-jsonl-v1"
@@ -399,9 +399,25 @@ def capture_hardware(request: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError("Hardware Bundle State ABI differs from its frozen model")
     controller_definition = request["controller"]
     if controller_definition["kind"] == "program":
-        controller = load_program_controller(bundle_root / "controller", controller_definition)
+        requested_runtime_context = controller_definition.get(
+            "interface", {}
+        ).get("runtimeContext")
+        controller = load_program_controller(
+            bundle_root / "controller",
+            controller_definition,
+            (
+                compiled_mujoco_runtime_context(model_path, compiled)
+                if requested_runtime_context is not None
+                else None
+            ),
+        )
     else:
-        controller = load_policy_controller(bundle_root, controller_definition, compiled)
+        controller = load_policy_controller(
+            bundle_root,
+            controller_definition,
+            compiled,
+            model_path=model_path,
+        )
     controller_warmup_passes = int(getattr(controller, "warmup_passes", 0))
 
     transcript: list[dict[str, Any]] = []
@@ -915,7 +931,7 @@ def capture_hardware(request: dict[str, Any]) -> dict[str, Any]:
         ],
     }
     identity = {
-        "version": 1,
+        "version": 2,
         "planHash": request["planHash"],
         "bundleHash": bundle["bundleHash"],
         "driverHash": request["driverHash"],
@@ -930,8 +946,7 @@ def capture_hardware(request: dict[str, Any]) -> dict[str, Any]:
         "status": status,
         "transcriptHash": sha256_bytes(transcript_bytes),
         "episodeHashes": {episode_id: sha256_bytes(value) for episode_id, value in episode_bytes.items()},
-        "runtimeSourceHash": request["runtimeSourceHash"],
-        "harnessSourceHash": request["harnessSourceHash"],
+        "deploymentSourceHash": request["deploymentSourceHash"],
         "mode": plan["mode"],
         "actuationAuthorized": actuation_authorized,
         "protocolCapabilities": protocol_capabilities,

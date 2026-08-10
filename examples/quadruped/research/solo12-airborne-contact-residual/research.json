@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "id": "solo12-airborne-contact-residual",
+  "name": "Solo12 bounded airborne contact-timing Policy research",
+  "program": "research/solo12-airborne-contact-residual/program.md",
+  "benchmark": "solo12-support-phase-impact-robustness",
+  "regressions": [
+    "solo12-robust-speed-mission",
+    "solo12-locomotion-envelope",
+    "solo12-command-foundation",
+    "solo12-disturbance-standing",
+    "solo12-readable-locomotion",
+    "solo12-walk-push-resume"
+  ],
+  "screening": {
+    "cases": [
+      "loaded-backward-support-phase",
+      "lateral-nominal-support-phase",
+      "slippery-tilted-support-phase",
+      "slippery-loaded-diagonal-gap"
+    ],
+    "policy": "reject-on-gate-regression-or-protected-failure"
+  },
+  "execution": {
+    "kind": "policy",
+    "training": "solo12-airborne-contact-quality-finetune",
+    "controller": "solo12-airborne-contact-residual-policy",
+    "referenceController": "solo12-command-crawl",
+    "seed": 4210
+  },
+  "editable": {
+    "paths": [
+      "controllers/solo12-command-crawl/controller.json",
+      "controllers/solo12-command-crawl/controller.py",
+      "controllers/solo12-command-crawl/trajectory_trot.py",
+      "trainers/solo12-airborne-contact-parameter-ppo/**",
+      "training/solo12-airborne-contact-parameter.training.json",
+      "training/solo12-airborne-contact-quality-finetune.training.json",
+      "controllers/solo12-airborne-contact-residual-policy/controller.json"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 1,
+    "maxWallClockSeconds": 3600,
+    "maximumTrainingSteps": 131072
+  },
+  "minimumImprovement": 0.01,
+  "promotion": "policy-revision"
+}

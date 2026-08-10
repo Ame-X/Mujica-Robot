@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "solo12-recovery-cage",
+  "name": "Solo12-informed quadruped with passive perimeter recovery cage",
+  "base": "solo12-informed",
+  "components": [
+    {"id": "body-imu", "component": "body-imu", "mount": "torso-sensor"},
+    {"id": "motion-command-input", "component": "motion-command-input", "mount": "torso-sensor"},
+    {"id": "foot-force-kit", "component": "foot-force-sensor", "mount": "foot-array"},
+    {"id": "recovery-cage", "component": "solo12-recovery-cage", "mount": "torso-payload"}
+  ]
+}

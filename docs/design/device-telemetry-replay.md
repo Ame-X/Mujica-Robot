@@ -3,9 +3,11 @@
 Mujica can project one completed Hardware Capture episode into Studio:
 
 ```text
-device qpos/qvel ──> exact frozen Hardware Bundle model ──> MuJoCo RGB frames
+device qpos/qvel ──> exact frozen Hardware Bundle model ──> MuJoCo geom transforms
         │                                                    │
         └──────── immutable episode row + health/Actions ─────┘
+                                      │
+                                      └──> local Studio WebGL
 ```
 
 This is a kinematic digital-twin projection, not a recording of the physical
@@ -27,12 +29,11 @@ identities agree:
 3. Capture, Bundle, compiled Assembly, and `model.xml` hashes agree;
 4. Runtime replay identity includes the Capture, Bundle, episode, model,
    trajectory, Runtime source, MuJoCo version, and render settings;
-5. Studio re-hashes the Capture episode and every replay PNG before publishing
-   its offline snapshot.
+5. Studio re-hashes the Capture episode and compact scene script before
+   publishing its offline snapshot.
 
-Simulation replay keeps its existing v1 content identity. Device replay uses the
-separate v2 `mujica-hardware-capture-replay` identity, so the same model and
-trajectory bytes cannot be confused with a Simulation Run.
+Device replay uses the separate `mujica-hardware-capture-replay` identity, so
+the same model and trajectory bytes cannot be confused with a Simulation Run.
 
 ## Shared human/Agent selector
 

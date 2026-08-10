@@ -56,7 +56,7 @@
     "maximumMeanActionSlewRatePerSec": 1000000,
     "maximumActuatorSaturationRate": 1,
     "maximumMeanFootSlipSpeedMps": 1000000,
-    "maximumPeakFootContactImpactNPerSec": 1000000,
+    "maximumPeakFootContactForceNewton": 80,
     "minimumSelfRightingSuccess": 1,
     "maximumTimeToStableStandSeconds": 5.5,
     "minimumStableStandingDwellSeconds": 0.5,

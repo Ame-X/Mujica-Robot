@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "solo12-support-selected-impact-policy",
+  "name": "Diagnostic Solo12 Program-selected support impact policy",
+  "kind": "policy",
+  "policy": "solo12-support-selected-impact-de4bdacfd8e49e91",
+  "deterministic": true,
+  "execution": {
+    "kind": "deterministic-actor-hold-v1",
+    "periodSteps": 20,
+    "phaseSteps": 0,
+    "hold": "zero-order-hold"
+  }
+}

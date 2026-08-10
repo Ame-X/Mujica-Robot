@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-command-residual-policy",
+  "name": "Frozen Solo12 phase-command residual policy",
+  "kind": "policy",
+  "policy": "solo12-command-residual-6ac3732b1e3b85d9",
+  "deterministic": true
+}

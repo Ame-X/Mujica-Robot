@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { assessProjectInception, authorityProfileSchema, calibrationSchema, canonicalPlantXml, compareAssemblies, compileAssembly, controllerSourceIdentity, developmentReviewSchema, developmentWorkOrderSchema, domainProfileSchema, driverPackageSchema, hardwareCaptureAuthorizationSchema, hardwareCapturePlanSchema, hardwareTargetSchema, hashJson, humanObservationDraftSchema, loadAuthorityProfile, loadBenchmark, loadCalibration, loadCandidate, loadComponent, loadController, loadDomainProfile, loadDriverPackage, loadHardwareCapturePlan, loadHardwareTarget, loadObjective, loadResearch, loadResearchLab, loadTask, loadTraining, loadTrainingResearch, programControllerInterfaceIssues, projectInceptionStudySchema, researchBriefSchema, researchProposalSchema, researchReviewSchema, scenarioSchema, sha256, taskSchema, trainingSchema, validateProject, verifyCandidateChanges } from "./index";
+import { assessProjectInception, assertCommandEvidenceDiscriminating, authorityProfileSchema, calibrationSchema, canonicalPlantXml, compareAssemblies, compileAssembly, controllerSchema, controllerSourceIdentity, developmentReviewSchema, developmentWorkOrderSchema, domainProfileSchema, driverPackageSchema, hardwareCaptureAuthorizationSchema, hardwareCapturePlanSchema, hardwareTargetSchema, hashJson, humanObservationDraftSchema, loadAuthorityProfile, loadBenchmark, loadCalibration, loadCandidate, loadComponent, loadController, loadDomainProfile, loadDriverPackage, loadHardwareCapturePlan, loadHardwareTarget, loadObjective, loadResearch, loadResearchLab, loadTask, loadTraining, loadTrainingResearch, objectiveSchema, programControllerInterfaceIssues, projectInceptionStudySchema, researchBriefSchema, researchProposalSchema, researchReviewSchema, scenarioSchema, sha256, taskSchema, trainingSchema, validateProject, verifyCandidateChanges } from "./index";
 
 const project = resolve(import.meta.dir, "../../../examples/quadruped");
 
@@ -27,8 +27,19 @@ describe("Robot Assembly compiler", () => {
       },
     });
     if (inception.status !== "RESEARCH_COMPLETE") throw new Error("expected research-complete inception");
-    expect(inception.study.sources).toHaveLength(6);
-    expect(inception.study.inspection.repositories).toHaveLength(6);
+    expect(inception.study.sources).toHaveLength(7);
+    expect(inception.study.inspection.repositories).toHaveLength(7);
+    expect(inception.study.discovery.tracks.map((track) => track.id)).toEqual([
+      "open-physical-architecture",
+      "mujoco-first-simulation",
+      "fall-recovery-precedent",
+      "whole-system-integration",
+      "reuse-boundary",
+    ]);
+    expect(inception.study.discovery.refreshTriggers).toContain("structural-failure");
+    expect(inception.study.supplementalEvidence.map((item) => item.id)).toContain(
+      "anymal-robust-recovery",
+    );
     expect(inception.studyHash).toBe(hashJson(inception.study));
     expect(() => projectInceptionStudySchema.parse({
       ...inception.study,
@@ -45,6 +56,15 @@ describe("Robot Assembly compiler", () => {
         assetReuse: { authorized: true, attributionRecords: [] },
       },
     })).toThrow("authorized asset reuse requires at least one attribution record");
+    expect(() => projectInceptionStudySchema.parse({
+      ...inception.study,
+      discovery: {
+        ...inception.study.discovery,
+        tracks: inception.study.discovery.tracks.map((track, index) => index === 0
+          ? { ...track, evidence: [track.evidence[0], "imaginary-robot"] }
+          : track),
+      },
+    })).toThrow("references undeclared evidence 'imaginary-robot'");
   });
 
   test("Authority Profiles keep supervisor state outside the Policy observation ABI", async () => {
@@ -96,70 +116,99 @@ describe("Robot Assembly compiler", () => {
     const workOrder = developmentWorkOrderSchema.parse(JSON.parse(await readFile(join(project, "development-work-orders", workPointer.id, "work-order.json"), "utf8")));
     expect(review.subject).toMatchObject({
       assembly: "solo12-informed",
-      controller: "solo12-command-crawl",
+      controller: "solo12-running-analytic",
     });
     expect(review.summary).toMatchObject({
-      passedStages: 3,
-      violationCount: 0,
-      worstCase: null,
+      status: "DEVELOPMENT_REQUIRED",
+      passedStages: 2,
+      violationCount: 38,
+      worstCase: {
+        benchmark: "solo12-support-phase-impact-robustness",
+        case: "slippery-tilted-support-phase",
+      },
     });
     expect(review.stages.find((stage) => stage.id === "source-grounded-standing")).toMatchObject({
       observedStatus: "PASS",
     });
     expect(review.stages.find((stage) => stage.id === "source-grounded-locomotion")).toMatchObject({
-      observedStatus: "PASS",
+      observedStatus: "FAIL",
     });
     expect(review.stages.find((stage) => stage.id === "command-foundation")).toMatchObject({
+      observedStatus: "FAIL",
+    });
+    expect(review.stages.find((stage) => stage.id === "transition-quality")).toMatchObject({
       observedStatus: "PASS",
     });
     expect(review.stages.find((stage) => stage.id === "continuous-resilience")).toMatchObject({
       observedStatus: "NOT_EVALUATED",
     });
     expect(review.northStar).toMatchObject({
-      stage: "continuous-resilience",
-      benchmark: "integrated-resilience-mission",
+      stage: "robust-transfer",
+      benchmark: "solo12-support-phase-impact-robustness",
       satisfied: false,
       numericalSatisfied: false,
       humanReviewStatus: "REQUIRED",
-      stageStatus: "NOT_EVALUATED",
-      benchmarkStatus: "NOT_EVALUATED",
+      stageStatus: "FAIL",
+      benchmarkStatus: "FAIL",
     });
     expect(workOrder.review.id).toBe(reviewPointer.id);
-    expect(workOrder.status).toBe("CAPABILITY_INCEPTION_REQUIRED");
-    expect(workOrder.lanes).toEqual([]);
-    expect(workOrder.blockers).toEqual([]);
-    expect(workOrder.uncoveredSurfaces).toEqual([]);
-    expect(workOrder.inception).toMatchObject({
-      kind: "capability-inception",
-      reason: "next-stage-has-no-applicable-benchmark",
-      stage: {
-        id: "self-righting",
-        authoredStatus: "accepted",
-      },
+    expect(workOrder.status).toBe("PARTIALLY_ROUTED");
+    expect(workOrder.blockers).toHaveLength(11);
+    expect(workOrder.blockers[0]).toMatchObject({
+      benchmark: "solo12-support-phase-impact-robustness",
+      case: "slippery-tilted-support-phase",
+    });
+    expect(workOrder.blockers[0]?.violations.map((violation) => violation.id)).toEqual(expect.arrayContaining([
+      "commanded-planar-cross-track",
+      "locomotion-deceleration-reduction",
+      "running-airborne-phase-count",
+      "running-airborne-duration",
+    ]));
+    expect(workOrder.lanes).toHaveLength(19);
+    expect(workOrder.lanes.find((lane) =>
+      lane.id === "controller-code-solo12-running-impact-touchdown"
+    )).toMatchObject({
+      id: "controller-code-solo12-running-impact-touchdown",
+      kind: "controller-code",
+      researchLab: "solo12-running-impact-touchdown",
+      primaryBenchmark: "solo12-support-phase-impact-robustness",
       subject: {
         assembly: "solo12-informed",
-        controller: "solo12-command-crawl",
+        controller: "solo12-running-analytic",
       },
-      regressionBenchmarks: [
-        "solo12-command-foundation",
-        "solo12-disturbance-standing",
-        "solo12-readable-locomotion",
-      ],
-      requiredArtifacts: [
-        "plan",
-        "task",
-        "scenarios",
-        "objective",
-        "benchmark",
-        "readable-controller",
-      ],
-      developmentEmphasis: "behavior-heavy",
-      authorityBoundary: {
-        mechanismFirst: true,
-        trainingAuthorized: false,
-        benchmarkLockRequired: true,
+      regressionCoverage: {
+        missing: [],
+        complete: true,
+      },
+      screening: {
+        policy: "reject-on-gate-regression",
+        promotionAuthority: false,
       },
     });
+    expect(workOrder.lanes.find((lane) =>
+      lane.id === "controller-code-solo12-running-flight-transition"
+    )).toMatchObject({
+      id: "controller-code-solo12-running-flight-transition",
+      kind: "controller-code",
+      researchLab: "solo12-running-flight-transition",
+      primaryBenchmark: "solo12-support-phase-impact-robustness",
+      subject: {
+        assembly: "solo12-informed",
+        controller: "solo12-running-analytic",
+      },
+      regressionCoverage: {
+        missing: [],
+        complete: true,
+      },
+      screening: {
+        policy: "reject-on-gate-regression-or-protected-failure",
+        promotionAuthority: false,
+      },
+    });
+    expect(workOrder.uncoveredSurfaces.map((surface) => surface.surface)).toEqual([
+      "assembly",
+    ]);
+    expect(workOrder.inception).toBeNull();
     expect(workOrder.authorityBoundary.experimentDecision).toBe("locked-judge");
   });
 
@@ -218,6 +267,14 @@ describe("Robot Assembly compiler", () => {
 
   test("compiled robot design preserves source evidence and unresolved hypotheses", async () => {
     const assembly = await compileAssembly(project, "solo12-informed");
+    expect(assembly.observationContract.size).toBe(52);
+    expect(assembly.observationContract.channels.find((channel) =>
+      channel.name === "self-collision-margin"
+    )).toMatchObject({
+      kind: "runtime-state",
+      size: 4,
+      unit: "m",
+    });
     expect(assembly.designProvenance.basis).toBe("adapted");
     expect(assembly.designProvenance.sources.map((source) => source.id)).toEqual([
       "odri-solo12-hardware",
@@ -225,9 +282,14 @@ describe("Robot Assembly compiler", () => {
       "mujoco-menagerie-go2",
     ]);
     expect(assembly.designProvenance.assumptions.find((item) =>
-      item.id === "primitive-collision-envelope")).toMatchObject({
-        status: "hypothesis",
-        sourceIds: [],
+      item.id === "torso-collision-envelope")).toMatchObject({
+        status: "derived",
+        sourceIds: ["odri-solo12-model"],
+      });
+    expect(assembly.designProvenance.assumptions.find((item) =>
+      item.id === "limb-collision-envelope")).toMatchObject({
+        status: "derived",
+        sourceIds: ["odri-solo12-model"],
       });
   });
 
@@ -305,6 +367,90 @@ describe("Robot Assembly compiler", () => {
     expect(programControllerInterfaceIssues(commanded.definition, commandAssembly)).toEqual([]);
   });
 
+  test("Program Controller multi-rate schedules are finite and unambiguous", () => {
+    const definition = {
+      version: 1,
+      id: "scheduled-controller",
+      name: "Scheduled Controller",
+      kind: "program",
+      entry: "controller.py",
+      interface: {
+        requiredObservations: [{ name: "sensor", size: 1 }],
+        actionChannels: [{
+          name: "joint-torque",
+          size: 1,
+          low: -1,
+          high: 1,
+        }],
+      },
+      execution: {
+        kind: "deterministic-multi-rate-v1",
+        stages: [
+          { id: "estimator", periodSteps: 1, phaseSteps: 0 },
+          { id: "planner", periodSteps: 20, phaseSteps: 0 },
+          { id: "wbc", periodSteps: 2, phaseSteps: 0 },
+        ],
+      },
+      config: {},
+    } as const;
+    const parsed = controllerSchema.parse(definition);
+    if (parsed.kind !== "program") throw new Error("Expected Program Controller");
+    expect(parsed.execution?.stages).toEqual([
+      ...definition.execution.stages,
+    ]);
+    expect(() => controllerSchema.parse({
+      ...definition,
+      execution: {
+        ...definition.execution,
+        stages: [
+          { id: "wbc", periodSteps: 2, phaseSteps: 0 },
+          { id: "wbc", periodSteps: 4, phaseSteps: 0 },
+        ],
+      },
+    })).toThrow("Controller execution stage ids must be unique");
+    expect(() => controllerSchema.parse({
+      ...definition,
+      execution: {
+        ...definition.execution,
+        stages: [
+          { id: "planner", periodSteps: 20, phaseSteps: 20 },
+        ],
+      },
+    })).toThrow("phaseSteps must be smaller than periodSteps");
+  });
+
+  test("Policy actor cadence has deterministic zero-order-hold semantics", () => {
+    const definition = {
+      version: 1,
+      id: "slow-parameter-policy",
+      name: "Slow parameter Policy",
+      kind: "policy",
+      policy: "frozen-policy",
+      deterministic: true,
+      execution: {
+        kind: "deterministic-actor-hold-v1",
+        periodSteps: 20,
+        phaseSteps: 0,
+        hold: "zero-order-hold",
+      },
+    } as const;
+    const parsed = controllerSchema.parse(definition);
+    if (parsed.kind !== "policy") throw new Error("Expected Policy Controller");
+    expect(parsed.execution).toEqual(definition.execution);
+    expect(() => controllerSchema.parse({
+      ...definition,
+      execution: { ...definition.execution, periodSteps: 0 },
+    })).toThrow();
+    expect(() => controllerSchema.parse({
+      ...definition,
+      execution: { ...definition.execution, phaseSteps: 1 },
+    })).toThrow();
+    expect(() => controllerSchema.parse({
+      ...definition,
+      execution: { ...definition.execution, hold: "interpolate" },
+    })).toThrow();
+  });
+
   test("checked-in Program Controller declarations cover their direct Observation reads", async () => {
     for (const id of ["baseline-gait", "force-aware-gait", "forward-gait", "spatial-forward-gait", "latency-aware-spatial-gait", "command-conditioned-spatial-gait", "rigid-self-right", "waist-self-right"]) {
       const controller = await loadController(project, id); if (controller.definition.kind !== "program") throw new Error(`${id} is not a Program Controller`);
@@ -324,9 +470,9 @@ describe("Robot Assembly compiler", () => {
   test("the complete example project resolves", async () => {
     const result = await validateProject(project);
     expect(result.project.manifest.id).toBe("quadruped");
-    expect(result.project.manifest.defaults.assembly).toBe("resilient-command-conditioned-history-3dof");
-    expect(result.project.manifest.defaults.controller).toBe("behavior-supervisor");
-    expect(result.assemblies.map((item) => item.id)).toEqual(["baseline", "command-conditioned-history-3dof", "filtered-imu-default", "filtered-imu-fast", "force-sensing", "force-sensing-3dof", "force-sensing-history-3dof", "force-sensing-telemetry-3dof", "payload-equipped", "resilient-command-conditioned-history-3dof", "resilient-command-conditioned-waist-3dof", "resilient-command-conditioned-waist-history-3dof", "self-righting-balanced-3dof", "self-righting-balanced-waist-3dof", "self-righting-balanced-waist-overcenter-3dof", "self-righting-rigid-3dof", "self-righting-waist-3dof", "solo12-informed"]);
+    expect(result.project.manifest.defaults.assembly).toBe("solo12-informed");
+    expect(result.project.manifest.defaults.controller).toBe("solo12-running-analytic");
+    expect(result.assemblies.map((item) => item.id)).toEqual(["baseline", "command-conditioned-history-3dof", "filtered-imu-default", "filtered-imu-fast", "force-sensing", "force-sensing-3dof", "force-sensing-history-3dof", "force-sensing-telemetry-3dof", "payload-equipped", "resilient-command-conditioned-history-3dof", "resilient-command-conditioned-waist-3dof", "resilient-command-conditioned-waist-history-3dof", "self-righting-balanced-3dof", "self-righting-balanced-waist-3dof", "self-righting-balanced-waist-overcenter-3dof", "self-righting-rigid-3dof", "self-righting-waist-3dof", "solo12-informed", "solo12-recovery-cage", "solo12-recovery-rocker", "solo12-recovery-rocker-skids", "solo12-recovery-spine-active", "solo12-recovery-spine-roll"]);
     const spatial = result.assemblies.find((item) => item.id === "force-sensing-3dof");
     expect(spatial?.observationContract.size).toBe(45);
     expect(spatial?.actionContract.size).toBe(12);
@@ -616,6 +762,160 @@ describe("Robot Assembly compiler", () => {
       missionReward: { commandProgress: 3, velocityTracking: 0.5, stopStability: 1 },
     });
     if (curriculum.version !== 3) throw new Error("Expected Mission Progression Training");
+    const {
+      mission: _mission,
+      progression: _progression,
+      progressionSampling: _progressionSampling,
+      deterministicCheckpoint: _missionCheckpoint,
+      ...sharedTraining
+    } = curriculum;
+    const mixedCurriculum = {
+      ...sharedTraining,
+      version: 2 as const,
+      curriculumSampling: "step-share" as const,
+      curriculum: [
+        {
+          id: "forward",
+          role: "skill" as const,
+          task: "forward-locomotion",
+          scenarios: ["nominal"],
+          weight: 1,
+        },
+        {
+          id: "tour",
+          role: "mission" as const,
+          task: "command-tour",
+          scenarios: ["nominal", "lateral-push"],
+          weight: 2,
+        },
+      ],
+      deterministicCheckpoint: {
+        scope: "curriculum-suite" as const,
+        everySteps: 2048,
+        minimumSteps: 4096,
+        includeInitialProgramPolicy: true as const,
+        probesPerScenario: 2,
+        actorExecution: {
+          kind: "deterministic-actor-hold-v1" as const,
+          periodSteps: 20,
+          phaseSteps: 0 as const,
+          hold: "zero-order-hold" as const,
+        },
+      },
+    };
+    expect(trainingSchema.safeParse(mixedCurriculum).success).toBe(true);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      recoveryReward: {
+        upright: 10,
+        height: 2,
+        stillness: 0,
+        support: 4,
+        taskTargetProgress: 60,
+        taskTargetEntry: 180,
+        allowedProgramModes: ["locomotion"],
+      },
+    }).success).toBe(true);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      curriculum: mixedCurriculum.curriculum.map((entry) => ({
+        ...entry,
+        weight: entry.role === "mission" ? 0 : entry.weight,
+      })),
+    }).success).toBe(true);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      deterministicCheckpoint: undefined,
+      curriculum: mixedCurriculum.curriculum.map((entry) => ({
+        ...entry,
+        weight: entry.role === "mission" ? 0 : entry.weight,
+      })),
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      curriculum: mixedCurriculum.curriculum.map((entry) => ({
+        ...entry,
+        weight: entry.role === "skill" ? 0 : entry.weight,
+      })),
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      curriculum: mixedCurriculum.curriculum.map((entry, index) => (
+        index === 0
+          ? { ...entry, episodeStartPhase: "impact" }
+          : entry
+      )),
+    }).success).toBe(true);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      priorController: undefined,
+      curriculum: mixedCurriculum.curriculum.map((entry, index) => (
+        index === 0
+          ? { ...entry, episodeStartPhase: "impact" }
+          : entry
+      )),
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      curriculum: mixedCurriculum.curriculum.map((entry, index) => (
+        index === 1
+          ? { ...entry, episodeStartPhase: "impact" }
+          : entry
+      )),
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      deterministicCheckpoint: {
+        ...mixedCurriculum.deterministicCheckpoint,
+        actorExecution: {
+          ...mixedCurriculum.deterministicCheckpoint.actorExecution,
+          phaseSteps: 1,
+        },
+      },
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      deterministicCheckpoint: {
+        ...mixedCurriculum.deterministicCheckpoint,
+        actorExecution: {
+          ...mixedCurriculum.deterministicCheckpoint.actorExecution,
+          hold: "linear-interpolation",
+        },
+      },
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      curriculumKind: "bounded-skills",
+      curriculum: mixedCurriculum.curriculum.map((entry) => ({
+        ...entry,
+        role: "skill" as const,
+      })),
+    }).success).toBe(true);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      curriculumKind: "bounded-skills",
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      deterministicCheckpoint: {
+        ...mixedCurriculum.deterministicCheckpoint,
+        scope: "complete-mission",
+      },
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      deterministicCheckpoint: {
+        ...mixedCurriculum.deterministicCheckpoint,
+        probesPerScenario: 5,
+      },
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...mixedCurriculum,
+      deterministicCheckpoint: {
+        ...mixedCurriculum.deterministicCheckpoint,
+        everySteps: mixedCurriculum.totalSteps + 1,
+      },
+    }).success).toBe(false);
     expect(trainingSchema.safeParse({
       ...curriculum,
       progression: curriculum.progression.map((stage) => ({ ...stage, untilStep: stage.untilStep - 1 })),
@@ -696,6 +996,7 @@ describe("Robot Assembly compiler", () => {
       ...curriculum,
       warmStart: {
         policy: "accepted-policy-0123456789abcdef",
+        checkpointSteps: 65536,
         normalizer: "frozen",
         trustRegion: {
           kind: "reverse-kl-to-frozen-policy",
@@ -703,7 +1004,51 @@ describe("Robot Assembly compiler", () => {
           maximumMeanKl: 0.01,
         },
       },
+      deterministicCheckpoint: {
+        scope: "complete-mission",
+        everySteps: 2048,
+        includeWarmStartPolicyBaseline: true,
+      },
     }).success).toBe(true);
+    expect(trainingSchema.safeParse({
+      ...curriculum,
+      warmStart: {
+        policy: "accepted-policy-0123456789abcdef",
+        checkpointSteps: -1,
+        normalizer: "frozen",
+        trustRegion: {
+          kind: "reverse-kl-to-frozen-policy",
+          coefficient: 0.1,
+          maximumMeanKl: 0.01,
+        },
+      },
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...curriculum,
+      deterministicCheckpoint: {
+        scope: "complete-mission",
+        everySteps: 2048,
+        includeWarmStartPolicyBaseline: true,
+      },
+    }).success).toBe(false);
+    expect(trainingSchema.safeParse({
+      ...curriculum,
+      warmStart: {
+        policy: "accepted-policy-0123456789abcdef",
+        normalizer: "frozen",
+        trustRegion: {
+          kind: "reverse-kl-to-frozen-policy",
+          coefficient: 0.1,
+          maximumMeanKl: 0.01,
+        },
+      },
+      deterministicCheckpoint: {
+        scope: "complete-mission",
+        everySteps: 2048,
+        includeInitialProgramPolicy: true,
+        includeWarmStartPolicyBaseline: true,
+      },
+    }).success).toBe(false);
     expect(trainingSchema.safeParse({
       ...curriculum,
       warmStart: {
@@ -839,6 +1184,74 @@ describe("Robot Assembly compiler", () => {
     expect(taskSchema.safeParse({ ...task, motionCommandSchedule: Array.from({ length: 17 }, (_, index) => ({ atSeconds: index * 0.02, command: task.motionCommandSchedule[0]!.command })) }).success).toBe(false);
   });
 
+  test("command evidence tolerances cannot classify zero motion as tracking", async () => {
+    const objective = await loadObjective(project, "solo12-command-foundation");
+    expect(objective.selection).toEqual({
+      protectedGates: [
+        "commanded-planar-progress",
+        "commanded-yaw-progress",
+      ],
+      maximumProtectedSeverityRegression: 0,
+    });
+    expect(objectiveSchema.safeParse({
+      ...objective,
+      selection: {
+        protectedGates: ["not-a-real-gate"],
+        maximumProtectedSeverityRegression: 0,
+      },
+    }).success).toBe(false);
+    const tasks = await Promise.all([
+      loadTask(project, "solo12-command-lateral"),
+      loadTask(project, "solo12-command-yaw"),
+      loadTask(project, "solo12-command-tour"),
+    ]);
+    expect(() => assertCommandEvidenceDiscriminating(
+      objective,
+      tasks,
+      "solo12-command-foundation",
+    )).not.toThrow();
+    expect(() => assertCommandEvidenceDiscriminating(
+      {
+        ...objective,
+        transientMeasurement: {
+          ...objective.transientMeasurement,
+          planarToleranceMps: 0.06,
+        },
+      },
+      tasks,
+      "non-discriminating-planar",
+    )).toThrow("zero motion could satisfy command tracking");
+
+    const residualTraining = await loadTraining(
+      project,
+      "solo12-command-residual",
+    );
+    expect(residualTraining).toMatchObject({
+      version: 2,
+      curriculumSampling: "step-share",
+      promotionBenchmark: "solo12-command-foundation",
+    });
+    if (residualTraining.version !== 2) {
+      throw new Error("Expected curriculum Training");
+    }
+    const mission = residualTraining.curriculum.find(
+      (entry) => entry.role === "mission",
+    );
+    expect(mission?.task).toBe("solo12-command-tour");
+    expect((await loadTask(project, mission!.task)).version).toBe(3);
+    expect(() => assertCommandEvidenceDiscriminating(
+      {
+        ...objective,
+        transientMeasurement: {
+          ...objective.transientMeasurement,
+          yawRateToleranceRadPerSec: 0.25,
+        },
+      },
+      tasks,
+      "non-discriminating-yaw",
+    )).toThrow("zero rotation could satisfy command tracking");
+  });
+
   test("scheduled recovery Tasks lock recovery and post-recovery commands together", () => {
     const task = {
       version: 5, id: "recover-forward", name: "Recover then walk", durationSeconds: 8, controlHz: 50,
@@ -886,6 +1299,44 @@ describe("Robot Assembly compiler", () => {
       externalPush: { ...scenario.externalPush, directionXY: [0, 0] },
     }).success).toBe(false);
 
+    const supportTriggeredScenario = JSON.parse(await readFile(
+      join(project, "scenarios/solo12-envelope-lateral-impact.scenario.json"),
+      "utf8",
+    ));
+    expect(scenarioSchema.parse(supportTriggeredScenario)).toMatchObject({
+      version: 3,
+      externalPush: {
+        trigger: {
+          kind: "measured-support",
+          notBeforeSeconds: 6.24,
+          minimumSupportingFeet: 2,
+          contactForceThresholdNewton: 1,
+          minimumTotalForceNewton: 10,
+          minimumDwellSeconds: 0.01,
+        },
+      },
+    });
+    expect(scenarioSchema.safeParse({
+      ...supportTriggeredScenario,
+      externalPush: {
+        ...supportTriggeredScenario.externalPush,
+        trigger: {
+          ...supportTriggeredScenario.externalPush.trigger,
+          minimumSupportingFeet: 0,
+        },
+      },
+    }).success).toBe(false);
+    expect(scenarioSchema.safeParse({
+      ...supportTriggeredScenario,
+      externalPush: {
+        ...supportTriggeredScenario.externalPush,
+        trigger: {
+          ...supportTriggeredScenario.externalPush.trigger,
+          minimumDwellSeconds: 0,
+        },
+      },
+    }).success).toBe(false);
+
     const profile = await loadDomainProfile(project, "quadruped-resilient-mission-v1");
     expect(profile.parameters).toMatchObject({
       pushTimeOffsetSeconds: { minimum: -0.3, maximum: 0.3 },
@@ -917,6 +1368,22 @@ describe("Robot Assembly compiler", () => {
       maximumBodyTiltRad: 0.7,
       holdSeconds: 0.1,
     });
+    expect(taskSchema.safeParse({
+      ...task,
+      recoveryTarget: {
+        ...task.recoveryTarget,
+        maximumPlanarTrackingErrorMps: 0.08,
+        maximumYawRateTrackingErrorRadPerSec: 0.15,
+        measurementWindowSeconds: 0.5,
+      },
+    }).success).toBe(true);
+    expect(taskSchema.safeParse({
+      ...task,
+      recoveryTarget: {
+        ...task.recoveryTarget,
+        measurementWindowSeconds: 0.505,
+      },
+    }).success).toBe(false);
     expect(taskSchema.safeParse({
       ...task,
       missionPhases: task.missionPhases.map((phase, index) => index === 0

@@ -1,0 +1,891 @@
+diff --git a/before/controllers/solo12-running-analytic/controller.json b/after/controllers/solo12-running-analytic/controller.json
+index ab97555..57b36f7 100644
+--- a/before/controllers/solo12-running-analytic/controller.json
++++ b/after/controllers/solo12-running-analytic/controller.json
+@@ -225,7 +225,7 @@
+       "name": "phase-anticipating-speed-governor-state-residual-prior-v3",
+       "runningOnsetSpeedMps": 0.18,
+       "runningFullSpeedMps": 0.23,
+-      "flightDutyFactor": 0.42,
++      "flightDutyFactor": 0.40,
+       "runningLaunchExtensionM": 0.0085,
+       "runningLaunchStanceFraction": 0.42,
+       "runningLaunchReleaseFractionOfSwing": 0.18,
+@@ -235,6 +235,23 @@
+       "touchdownPairSyncRateMPerSecond": 0.12,
+       "flightAuthorityEntryRatePerSecond": 4,
+       "flightAuthorityExitRatePerSecond": 8,
++      "flightTransition": {
++        "name": "contact-nullspace-yaw-any-recovery-v1",
++        "postRecoveryHoldSeconds": 1.2,
++        "phaseBoundaryWindowFraction": 0.03,
++        "groundCommitMinimumDelaySeconds": 0.02,
++        "minimumMeasuredSupportFeet": 2,
++        "entryPlanarTrackingErrorMps": 0.12,
++        "entryYawRateErrorRadPerSec": 0.18,
++        "entryMaximumBodyTiltRad": 0.08,
++        "entryStabilityDwellSeconds": 0.05,
++        "readinessFilterTimeConstantSeconds": 0.10,
++        "trackingPlanarFullErrorMps": 0.22,
++        "trackingYawRateFullErrorRadPerSec": 0.40,
++        "contactAuthorityEntryRatePerSecond": 1.25,
++        "flightWbcYawDampingGainSeconds": 0.30,
++        "maximumIncrementalContactForceNewton": 2.0
++      },
+       "brakingActivationRatePerSecond": 8,
+       "brakingDutyFactor": 0.64,
+       "brakingFrequencyScale": 0.85,
+@@ -285,7 +302,7 @@
+         "contactOnsetNewton": 1.5,
+         "minimumMeasuredContacts": 2,
+         "contactDebounceSeconds": 0.02,
+-        "activationRoute": "backward-impact-capture-prior",
++        "activationRoute": "any-mission-recovery-v1",
+         "minimumActiveSeconds": 0.25,
+         "exitBodyTiltRad": 0.08,
+         "exitAngularRateRadPerSec": 2,
+diff --git a/before/controllers/solo12-running-analytic/trajectory_trot.py b/after/controllers/solo12-running-analytic/trajectory_trot.py
+index 8962564..9d9e032 100644
+--- a/before/controllers/solo12-running-analytic/trajectory_trot.py
++++ b/after/controllers/solo12-running-analytic/trajectory_trot.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+
++import mujoco
+ import numpy as np
+
+ from .controller import Solo12CommandCrawlController, quaternion_yaw
+@@ -194,6 +195,52 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+         self.governor_flight_authority_exit_rate = float(
+             governor["flightAuthorityExitRatePerSecond"]
+         )
++        flight_transition = governor["flightTransition"]
++        self.flight_transition_name = str(flight_transition["name"])
++        self.flight_transition_post_recovery_hold = float(
++            flight_transition["postRecoveryHoldSeconds"]
++        )
++        self.flight_transition_phase_window = float(
++            flight_transition["phaseBoundaryWindowFraction"]
++        )
++        self.flight_transition_ground_commit_delay = float(
++            flight_transition["groundCommitMinimumDelaySeconds"]
++        )
++        self.flight_transition_minimum_support_feet = int(
++            flight_transition["minimumMeasuredSupportFeet"]
++        )
++        self.flight_transition_entry_planar_error = float(
++            flight_transition["entryPlanarTrackingErrorMps"]
++        )
++        self.flight_transition_entry_yaw_error = float(
++            flight_transition["entryYawRateErrorRadPerSec"]
++        )
++        self.flight_transition_entry_maximum_tilt = float(
++            flight_transition["entryMaximumBodyTiltRad"]
++        )
++        self.flight_transition_entry_dwell = float(
++            flight_transition["entryStabilityDwellSeconds"]
++        )
++        self.flight_transition_readiness_filter_time_constant = float(
++            flight_transition["readinessFilterTimeConstantSeconds"]
++        )
++        self.flight_transition_tracking_planar_full_error = float(
++            flight_transition["trackingPlanarFullErrorMps"]
++        )
++        self.flight_transition_tracking_yaw_full_error = float(
++            flight_transition["trackingYawRateFullErrorRadPerSec"]
++        )
++        self.flight_transition_contact_authority_entry_rate = float(
++            flight_transition["contactAuthorityEntryRatePerSecond"]
++        )
++        self.flight_transition_flight_wbc_yaw_damping_gain = float(
++            flight_transition["flightWbcYawDampingGainSeconds"]
++        )
++        self.flight_transition_maximum_nullspace_force = float(
++            flight_transition[
++                "maximumIncrementalContactForceNewton"
++            ]
++        )
+         self.governor_braking_activation_rate = float(
+             governor["brakingActivationRatePerSecond"]
+         )
+@@ -405,6 +452,37 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+             raise RuntimeError(
+                 "Locomotion governor transition rates must be within (0, 100]"
+             )
++        if not (
++            0.0 <= self.flight_transition_post_recovery_hold <= 2.0
++            and 0.0 < self.flight_transition_phase_window <= 0.10
++            and 0.0 <= self.flight_transition_ground_commit_delay <= 0.25
++            and 1 <= self.flight_transition_minimum_support_feet <= 4
++            and 0.0 < self.flight_transition_entry_planar_error <= 0.25
++            and 0.0 < self.flight_transition_entry_yaw_error <= 0.50
++            and 0.0 < self.flight_transition_entry_maximum_tilt <= 0.20
++            and 0.0 < self.flight_transition_entry_dwell <= 0.50
++            and 0.0
++            < self.flight_transition_readiness_filter_time_constant
++            <= 0.50
++            and self.flight_transition_tracking_planar_full_error
++            > self.flight_transition_entry_planar_error
++            and self.flight_transition_tracking_planar_full_error <= 0.50
++            and self.flight_transition_tracking_yaw_full_error
++            > self.flight_transition_entry_yaw_error
++            and self.flight_transition_tracking_yaw_full_error <= 1.0
++            and 0.0
++            < self.flight_transition_contact_authority_entry_rate
++            <= self.governor_flight_authority_entry_rate
++            and 0.0
++            < self.flight_transition_flight_wbc_yaw_damping_gain
++            <= 0.60
++            and 0.0
++            < self.flight_transition_maximum_nullspace_force
++            <= 5.0
++        ):
++            raise RuntimeError(
++                "Flight transition parameters exceed bounded authority"
++            )
+         if not (
+             0.0
+             < self.governor_braking_duty_factor
+@@ -805,6 +883,46 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+         )
+         self.last_braking_activation = 0.0
+         self.last_flight_authority = 0.0
++        self.last_requested_flight_authority = 0.0
++        self.flight_contact_mode = "grounded"
++        self.flight_contact_mode_pending = "none"
++        self.flight_contact_mode_pending_since_seconds = None
++        self.flight_contact_mode_switch_count = 0
++        self.last_flight_transition_constraint = "below-running-speed"
++        self.flight_rearm_not_before_seconds = 0.0
++        self.last_flight_rearm_remaining_seconds = 0.0
++        self.last_requested_flight_duty_floor = (
++            self.governor_flight_duty_factor
++        )
++        self.last_applied_flight_duty_floor = 0.5
++        self.last_flight_transition_phase_fraction = 0.0
++        self.last_flight_transition_boundary_distance = 0.0
++        self.last_flight_transition_support_count = 0
++        self.last_flight_transition_contact_onset_count = 0
++        self.last_flight_transition_pending_seconds = 0.0
++        self.last_flight_transition_contacts = np.zeros(4, dtype=bool)
++        self.locomotion_wbc_yaw_rate_correction = 0.0
++        self.last_nullspace_yaw_requested_moment = 0.0
++        self.last_nullspace_yaw_applied_moment = 0.0
++        self.last_nullspace_yaw_allocation_scale = 0.0
++        self.last_nullspace_yaw_active_contacts = np.zeros(
++            4, dtype=bool
++        )
++        self.last_nullspace_yaw_net_force_residual = np.zeros(
++            3, dtype=np.float64
++        )
++        self.last_nullspace_yaw_roll_pitch_residual = np.zeros(
++            2, dtype=np.float64
++        )
++        self.flight_entry_stability_dwell_seconds = 0.0
++        self.flight_entry_armed = False
++        self.last_flight_entry_eligible = False
++        self.last_flight_tracking_readiness = 0.0
++        self.last_flight_entry_planar_error = 0.0
++        self.last_flight_entry_yaw_error = 0.0
++        self.flight_entry_filter_initialized = False
++        self.filtered_flight_entry_planar_error = 0.0
++        self.filtered_flight_entry_yaw_error = 0.0
+         self.touchdown_pair_sync_shift = np.zeros(
+             4, dtype=np.float64
+         )
+@@ -1130,14 +1248,17 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+         )
+         flight_rate = (
+             self.governor_flight_authority_entry_rate
+-            if target_flight_authority >= self.last_flight_authority
++            if (
++                target_flight_authority
++                >= self.last_requested_flight_authority
++            )
+             else self.governor_flight_authority_exit_rate
+         )
+         flight_authority = float(
+-            self.last_flight_authority
++            self.last_requested_flight_authority
+             + np.clip(
+                 target_flight_authority
+-                - self.last_flight_authority,
++                - self.last_requested_flight_authority,
+                 -flight_rate * governor_delta_seconds,
+                 flight_rate * governor_delta_seconds,
+             )
+@@ -1152,6 +1273,289 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+         mission_recovery_active = (
+             self.runtime_state.get("missionRecoveryActive", 0.0) >= 0.5
+         )
++        if mission_disturbance_active or mission_recovery_active:
++            self.flight_rearm_not_before_seconds = max(
++                self.flight_rearm_not_before_seconds,
++                float(time_seconds)
++                + self.flight_transition_post_recovery_hold,
++            )
++        instantaneous_flight_entry_planar_error = float(
++            np.linalg.norm(body_planar_velocity_error)
++        )
++        instantaneous_flight_entry_yaw_error = abs(
++            float(base_velocity[5] - target_physical_drive[2])
++        )
++        flight_entry_context = bool(
++            not mission_disturbance_active
++            and not mission_recovery_active
++            and float(time_seconds)
++            >= self.flight_rearm_not_before_seconds
++            and running_activation > 1e-9
++            and target_braking_activation <= 0.0
++        )
++        if (
++            not self.flight_entry_filter_initialized
++            or (
++                not flight_entry_context
++                and self.flight_contact_mode == "grounded"
++            )
++        ):
++            self.filtered_flight_entry_planar_error = (
++                instantaneous_flight_entry_planar_error
++            )
++            self.filtered_flight_entry_yaw_error = (
++                instantaneous_flight_entry_yaw_error
++            )
++            self.flight_entry_filter_initialized = True
++        else:
++            readiness_filter_alpha = float(
++                1.0
++                - np.exp(
++                    -governor_delta_seconds
++                    / self.flight_transition_readiness_filter_time_constant
++                )
++            )
++            self.filtered_flight_entry_planar_error += (
++                readiness_filter_alpha
++                * (
++                    instantaneous_flight_entry_planar_error
++                    - self.filtered_flight_entry_planar_error
++                )
++            )
++            self.filtered_flight_entry_yaw_error += (
++                readiness_filter_alpha
++                * (
++                    instantaneous_flight_entry_yaw_error
++                    - self.filtered_flight_entry_yaw_error
++                )
++            )
++        flight_entry_planar_error = float(
++            self.filtered_flight_entry_planar_error
++        )
++        flight_entry_yaw_error = float(
++            self.filtered_flight_entry_yaw_error
++        )
++        flight_entry_eligible = bool(
++            flight_entry_planar_error
++            <= self.flight_transition_entry_planar_error
++            and flight_entry_yaw_error
++            <= self.flight_transition_entry_yaw_error
++            and body_tilt
++            <= self.flight_transition_entry_maximum_tilt
++        )
++        if flight_entry_context and flight_entry_eligible:
++            self.flight_entry_stability_dwell_seconds += (
++                governor_delta_seconds
++            )
++        elif self.flight_contact_mode == "grounded":
++            self.flight_entry_stability_dwell_seconds = 0.0
++        flight_entry_ready = bool(
++            self.flight_entry_stability_dwell_seconds
++            >= self.flight_transition_entry_dwell
++        )
++        flight_entry_hard_invalid = bool(
++            body_tilt > self.flight_transition_entry_maximum_tilt
++            or flight_entry_planar_error
++            > self.flight_transition_tracking_planar_full_error
++            or flight_entry_yaw_error
++            > self.flight_transition_tracking_yaw_full_error
++        )
++        if not flight_entry_context or flight_entry_hard_invalid:
++            self.flight_entry_armed = False
++        elif (
++            self.flight_contact_mode == "grounded"
++            and flight_entry_ready
++        ):
++            self.flight_entry_armed = True
++        planar_tracking_readiness = (
++            1.0
++            - self._smoothstep(
++                (
++                    flight_entry_planar_error
++                    - self.flight_transition_entry_planar_error
++                )
++                / (
++                    self.flight_transition_tracking_planar_full_error
++                    - self.flight_transition_entry_planar_error
++                )
++            )
++        )
++        yaw_tracking_readiness = (
++            1.0
++            - self._smoothstep(
++                (
++                    flight_entry_yaw_error
++                    - self.flight_transition_entry_yaw_error
++                )
++                / (
++                    self.flight_transition_tracking_yaw_full_error
++                    - self.flight_transition_entry_yaw_error
++                )
++            )
++        )
++        flight_tracking_readiness = float(
++            min(planar_tracking_readiness, yaw_tracking_readiness)
++        )
++        if mission_disturbance_active:
++            flight_transition_constraint = "disturbance"
++            requested_contact_mode = "grounded"
++        elif mission_recovery_active:
++            flight_transition_constraint = "recovery"
++            requested_contact_mode = "grounded"
++        elif (
++            float(time_seconds) < self.flight_rearm_not_before_seconds
++        ):
++            flight_transition_constraint = "post-recovery-hold"
++            requested_contact_mode = "grounded"
++        elif running_activation <= 1e-9:
++            flight_transition_constraint = "below-running-speed"
++            requested_contact_mode = "grounded"
++        elif target_braking_activation > 0.0:
++            flight_transition_constraint = "braking"
++            requested_contact_mode = "grounded"
++        elif (
++            self.flight_contact_mode == "grounded"
++            and not self.flight_entry_armed
++        ):
++            if (
++                body_tilt
++                > self.flight_transition_entry_maximum_tilt
++            ):
++                flight_transition_constraint = "entry-body-tilt"
++            elif (
++                flight_entry_yaw_error
++                > self.flight_transition_entry_yaw_error
++            ):
++                flight_transition_constraint = "entry-yaw-tracking"
++            elif (
++                flight_entry_planar_error
++                > self.flight_transition_entry_planar_error
++            ):
++                flight_transition_constraint = "entry-planar-tracking"
++            else:
++                flight_transition_constraint = "entry-stability-dwell"
++            requested_contact_mode = "grounded"
++        else:
++            flight_transition_constraint = "ready"
++            requested_contact_mode = "flight"
++
++        phase_fraction = float(
++            np.mod(self.phase, 2.0 * np.pi) / (2.0 * np.pi)
++        )
++        boundary_distance = min(
++            phase_fraction,
++            abs(phase_fraction - 0.5),
++            1.0 - phase_fraction,
++        )
++        measured_contacts = (
++            np.asarray(
++                observation["foot-contact-force"],
++                dtype=np.float64,
++            )
++            >= self.contact_threshold
++        )
++        measured_support_count = int(np.sum(measured_contacts))
++        contact_onset_count = int(
++            np.sum(
++                measured_contacts
++                & ~self.last_flight_transition_contacts
++            )
++        )
++        flight_entry_boundary = bool(
++            boundary_distance <= self.flight_transition_phase_window
++            and measured_support_count
++            >= self.flight_transition_minimum_support_feet
++        )
++        if requested_contact_mode == self.flight_contact_mode:
++            self.flight_contact_mode_pending = "none"
++            self.flight_contact_mode_pending_since_seconds = None
++        else:
++            if (
++                self.flight_contact_mode_pending
++                != requested_contact_mode
++            ):
++                self.flight_contact_mode_pending = (
++                    requested_contact_mode
++                )
++                self.flight_contact_mode_pending_since_seconds = (
++                    float(time_seconds)
++                )
++            pending_seconds = (
++                0.0
++                if self.flight_contact_mode_pending_since_seconds is None
++                else max(
++                    0.0,
++                    float(time_seconds)
++                    - self.flight_contact_mode_pending_since_seconds,
++                )
++            )
++            ground_touchdown_boundary = bool(
++                pending_seconds
++                >= self.flight_transition_ground_commit_delay
++                and contact_onset_count > 0
++                and measured_support_count
++                >= self.flight_transition_minimum_support_feet
++            )
++            transition_ready = (
++                ground_touchdown_boundary
++                if requested_contact_mode == "grounded"
++                else flight_entry_boundary
++            )
++            if transition_ready:
++                self.flight_contact_mode = requested_contact_mode
++                if requested_contact_mode == "flight":
++                    self.flight_entry_armed = False
++                self.flight_contact_mode_pending = "none"
++                self.flight_contact_mode_pending_since_seconds = None
++                self.flight_contact_mode_switch_count += 1
++        pending_seconds = (
++            0.0
++            if self.flight_contact_mode_pending_since_seconds is None
++            else max(
++                0.0,
++                float(time_seconds)
++                - self.flight_contact_mode_pending_since_seconds,
++            )
++        )
++        self.last_flight_transition_contacts = measured_contacts.copy()
++
++        requested_flight_duty_floor = (
++            self.governor_flight_duty_factor
++            if requested_contact_mode == "flight"
++            else 0.5
++        )
++        applied_flight_duty_floor = (
++            self.governor_flight_duty_factor
++            if self.flight_contact_mode == "flight"
++            else 0.5
++        )
++        if self.flight_contact_mode != "flight":
++            target_contact_flight_authority = 0.0
++        elif requested_contact_mode == "grounded":
++            target_contact_flight_authority = (
++                self.last_flight_authority
++            )
++        else:
++            target_contact_flight_authority = (
++                flight_authority * flight_tracking_readiness
++            )
++        contact_authority_rate = (
++            self.flight_transition_contact_authority_entry_rate
++            if (
++                target_contact_flight_authority
++                >= self.last_flight_authority
++            )
++            else self.governor_flight_authority_exit_rate
++        )
++        contact_flight_authority = float(
++            self.last_flight_authority
++            + np.clip(
++                target_contact_flight_authority
++                - self.last_flight_authority,
++                -contact_authority_rate * governor_delta_seconds,
++                contact_authority_rate * governor_delta_seconds,
++            )
++        )
+         if (
+             mission_disturbance_active
+             and self.impact_reference_body_velocity_error is None
+@@ -1350,6 +1754,15 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+             )
+             * planar_heading_activity
+         )
++        self.locomotion_wbc_yaw_rate_correction = float(
++            np.clip(
++                -self.flight_transition_flight_wbc_yaw_damping_gain
++                * contact_flight_authority
++                * base_velocity[5],
++                -self.governor_yaw_capture_maximum_rate,
++                self.governor_yaw_capture_maximum_rate,
++            )
++        )
+         self.last_motion_profile = profile
+         self.last_outer_motion_profile_state = outer_profile_state
+         self.last_outer_motion_profile_constraint = (
+@@ -1360,7 +1773,40 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+         self.last_running_activation = running_activation
+         self.last_stability_override = stability_override
+         self.last_braking_activation = braking_activation
+-        self.last_flight_authority = flight_authority
++        self.last_requested_flight_authority = flight_authority
++        self.last_flight_authority = contact_flight_authority
++        self.last_flight_transition_constraint = (
++            flight_transition_constraint
++        )
++        self.last_flight_rearm_remaining_seconds = max(
++            0.0,
++            self.flight_rearm_not_before_seconds - float(time_seconds),
++        )
++        self.last_requested_flight_duty_floor = (
++            requested_flight_duty_floor
++        )
++        self.last_applied_flight_duty_floor = (
++            applied_flight_duty_floor
++        )
++        self.last_flight_transition_phase_fraction = phase_fraction
++        self.last_flight_transition_boundary_distance = (
++            boundary_distance
++        )
++        self.last_flight_transition_support_count = (
++            measured_support_count
++        )
++        self.last_flight_transition_contact_onset_count = (
++            contact_onset_count
++        )
++        self.last_flight_transition_pending_seconds = pending_seconds
++        self.last_flight_entry_eligible = flight_entry_eligible
++        self.last_flight_tracking_readiness = (
++            flight_tracking_readiness
++        )
++        self.last_flight_entry_planar_error = (
++            flight_entry_planar_error
++        )
++        self.last_flight_entry_yaw_error = flight_entry_yaw_error
+         self.last_braking_foot_shift = braking_foot_shift
+         self.last_impact_sagittal_foot_shift = impact_sagittal_shift
+         self.last_impact_lateral_foot_shift = float(
+@@ -1501,7 +1947,7 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+                         "impact-duty-factor-delta"
+                     ]
+                 ),
+-                0.5,
++                self.last_applied_flight_duty_floor,
+                 0.7,
+             )
+         )
+@@ -1576,7 +2022,6 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+                 "missionRecoveryActive", 0.0
+             )
+             >= 0.5
+-            and self.backward_impact_capture_prior_route >= 0.5
+         )
+         if recovery_active and not self.recovery_contact_wbc_was_recovery:
+             self.recovery_contact_wbc_entered_at = (
+@@ -1649,7 +2094,6 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+                 "missionRecoveryActive", 0.0
+             )
+             >= 0.5
+-            and self.backward_impact_capture_prior_route >= 0.5
+         )
+         measured_contacts = (
+             self.recovery_contact_wbc_forces
+@@ -1712,7 +2156,7 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+         self.last_recovery_contact_wbc_source = (
+             "measured" if use_measured_contacts else "planned"
+         )
+-        return super()._inverse_dynamics_action(
++        nominal_action = super()._inverse_dynamics_action(
+             position,
+             velocity,
+             orientation,
+@@ -1724,6 +2168,180 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+             target_velocity,
+             force_contacts,
+         )
++        self.last_nullspace_yaw_requested_moment = 0.0
++        self.last_nullspace_yaw_applied_moment = 0.0
++        self.last_nullspace_yaw_allocation_scale = 0.0
++        self.last_nullspace_yaw_active_contacts = (
++            np.asarray(force_contacts, dtype=bool).copy()
++        )
++        self.last_nullspace_yaw_net_force_residual[:] = 0.0
++        self.last_nullspace_yaw_roll_pitch_residual[:] = 0.0
++        active_legs = np.flatnonzero(force_contacts)
++        yaw_rate_correction = float(
++            self.locomotion_wbc_yaw_rate_correction
++        )
++        if active_legs.size < 2 or abs(yaw_rate_correction) <= 1e-12:
++            return nominal_action
++
++        mass_matrix = np.zeros(
++            (self.model.nv, self.model.nv),
++            dtype=np.float64,
++        )
++        mujoco.mj_fullM(self.model, self.model_data, mass_matrix)
++        yaw_dof = int(self.base_dofs[5])
++        requested_yaw_moment = float(
++            mass_matrix[yaw_dof, yaw_dof]
++            * self.yaw_rate_kp
++            * yaw_rate_correction
++        )
++        self.last_nullspace_yaw_requested_moment = (
++            requested_yaw_moment
++        )
++
++        jacobians = []
++        for leg in active_legs:
++            jacobian_position = np.zeros(
++                (3, self.model.nv),
++                dtype=np.float64,
++            )
++            jacobian_rotation = np.zeros_like(
++                jacobian_position
++            )
++            mujoco.mj_jacSite(
++                self.model,
++                self.model_data,
++                jacobian_position,
++                jacobian_rotation,
++                int(self.foot_site_ids[leg]),
++            )
++            jacobians.append(jacobian_position)
++        base_force_map = np.concatenate(
++            [
++                jacobian[:, self.base_dofs].T
++                for jacobian in jacobians
++            ],
++            axis=1,
++        )
++        protected_map = base_force_map[:5, :]
++        yaw_map = base_force_map[5, :]
++        _, protected_singular_values, protected_vh = (
++            np.linalg.svd(
++                protected_map,
++                full_matrices=True,
++            )
++        )
++        singular_scale = (
++            float(protected_singular_values[0])
++            if protected_singular_values.size > 0
++            else 0.0
++        )
++        protected_rank_threshold = (
++            max(protected_map.shape)
++            * np.finfo(np.float64).eps
++            * singular_scale
++        )
++        protected_rank = int(
++            np.count_nonzero(
++                protected_singular_values
++                > protected_rank_threshold
++            )
++        )
++        nullspace_basis = protected_vh[protected_rank:, :].T
++        if nullspace_basis.shape[1] == 0:
++            return nominal_action
++        yaw_direction = (
++            nullspace_basis
++            @ (nullspace_basis.T @ yaw_map)
++        )
++        yaw_authority = float(yaw_map @ yaw_direction)
++        if yaw_authority <= 1e-12:
++            return nominal_action
++        incremental_force = (
++            requested_yaw_moment
++            / yaw_authority
++            * yaw_direction
++        )
++
++        incremental_by_contact = incremental_force.reshape(-1, 3)
++        maximum_increment = max(
++            float(np.linalg.norm(force))
++            for force in incremental_by_contact
++        )
++        allocation_scale = min(
++            1.0,
++            self.flight_transition_maximum_nullspace_force
++            / max(maximum_increment, 1e-12),
++        )
++
++        def allocation_feasible(scale: float) -> bool:
++            for contact_index, leg in enumerate(active_legs):
++                candidate_force = (
++                    self.last_contact_forces[leg]
++                    + scale
++                    * incremental_by_contact[contact_index]
++                )
++                vertical_force = float(candidate_force[2])
++                tangent_bound = (
++                    self.contact_friction * vertical_force
++                )
++                if (
++                    vertical_force < -1e-9
++                    or vertical_force
++                    > self.maximum_contact_force + 1e-9
++                    or abs(float(candidate_force[0]))
++                    > tangent_bound + 1e-9
++                    or abs(float(candidate_force[1]))
++                    > tangent_bound + 1e-9
++                ):
++                    return False
++            return True
++
++        if not allocation_feasible(allocation_scale):
++            lower = 0.0
++            upper = allocation_scale
++            for _ in range(24):
++                middle = 0.5 * (lower + upper)
++                if allocation_feasible(middle):
++                    lower = middle
++                else:
++                    upper = middle
++            allocation_scale = lower
++        applied_force = allocation_scale * incremental_force
++        protected_residual = protected_map @ applied_force
++        applied_yaw_moment = float(yaw_map @ applied_force)
++        self.last_nullspace_yaw_applied_moment = (
++            applied_yaw_moment
++        )
++        self.last_nullspace_yaw_allocation_scale = allocation_scale
++        self.last_nullspace_yaw_net_force_residual = (
++            protected_residual[:3].copy()
++        )
++        self.last_nullspace_yaw_roll_pitch_residual = (
++            protected_residual[3:5].copy()
++        )
++        if (
++            float(np.linalg.norm(protected_residual, ord=np.inf))
++            > 1e-9
++        ):
++            raise RuntimeError(
++                "Contact null-space yaw allocation leaked into "
++                "protected wrench axes"
++            )
++
++        generalized_contact_force = np.zeros(
++            self.model.nv, dtype=np.float64
++        )
++        applied_by_contact = applied_force.reshape(-1, 3)
++        for contact_index, leg in enumerate(active_legs):
++            contact_force = applied_by_contact[contact_index]
++            generalized_contact_force += (
++                jacobians[contact_index].T @ contact_force
++            )
++            self.last_contact_forces[leg] += contact_force
++        return (
++            nominal_action
++            - generalized_contact_force[self.actuated_dofs]
++        )
+
+     def act(self, observation, time_seconds: float):
+         """Ramp each diagonal pair into load instead of striking the floor."""
+@@ -2355,7 +2973,99 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+             "locomotionRunningActivation": self.last_running_activation,
+             "locomotionStabilityOverride": self.last_stability_override,
+             "locomotionBrakingActivation": self.last_braking_activation,
++            "locomotionFlightTransition": self.flight_transition_name,
+             "locomotionFlightAuthority": self.last_flight_authority,
++            "locomotionRequestedFlightDutyFloor": (
++                self.last_requested_flight_duty_floor
++            ),
++            "locomotionAppliedFlightDutyFloor": (
++                self.last_applied_flight_duty_floor
++            ),
++            "locomotionFlightRequestedMode": (
++                "flight"
++                if self.last_requested_flight_duty_floor < 0.5
++                else "grounded"
++            ),
++            "locomotionFlightAppliedMode": self.flight_contact_mode,
++            "locomotionFlightPendingMode": (
++                self.flight_contact_mode_pending
++            ),
++            "locomotionFlightTransitionConstraint": (
++                self.last_flight_transition_constraint
++            ),
++            "locomotionFlightRearmRemainingSeconds": (
++                self.last_flight_rearm_remaining_seconds
++            ),
++            "locomotionFlightPostRecoveryHoldSeconds": (
++                self.flight_transition_post_recovery_hold
++            ),
++            "locomotionFlightRequestedAuthority": (
++                self.last_requested_flight_authority
++            ),
++            "locomotionFlightTrackingReadiness": (
++                self.last_flight_tracking_readiness
++            ),
++            "locomotionFlightEntryEligible": (
++                self.last_flight_entry_eligible
++            ),
++            "locomotionFlightEntryArmed": self.flight_entry_armed,
++            "locomotionFlightEntryStabilityDwellSeconds": (
++                self.flight_entry_stability_dwell_seconds
++            ),
++            "locomotionFlightEntryRequiredDwellSeconds": (
++                self.flight_transition_entry_dwell
++            ),
++            "locomotionFlightEntryPlanarTrackingErrorMps": (
++                self.last_flight_entry_planar_error
++            ),
++            "locomotionFlightEntryYawRateErrorRadPerSec": (
++                self.last_flight_entry_yaw_error
++            ),
++            "locomotionFlightContactAuthorityEntryRatePerSecond": (
++                self.flight_transition_contact_authority_entry_rate
++            ),
++            "locomotionFlightTransitionPhaseFraction": (
++                self.last_flight_transition_phase_fraction
++            ),
++            "locomotionFlightTransitionBoundaryDistance": (
++                self.last_flight_transition_boundary_distance
++            ),
++            "locomotionFlightTransitionSupportCount": (
++                self.last_flight_transition_support_count
++            ),
++            "locomotionFlightTransitionContactOnsetCount": (
++                self.last_flight_transition_contact_onset_count
++            ),
++            "locomotionFlightTransitionPendingSeconds": (
++                self.last_flight_transition_pending_seconds
++            ),
++            "locomotionFlightWbcYawDampingGainSeconds": (
++                self.flight_transition_flight_wbc_yaw_damping_gain
++            ),
++            "locomotionFlightWbcYawRateCorrectionRadPerSec": (
++                self.locomotion_wbc_yaw_rate_correction
++            ),
++            "locomotionNullspaceYawRequestedMomentNm": (
++                self.last_nullspace_yaw_requested_moment
++            ),
++            "locomotionNullspaceYawAppliedMomentNm": (
++                self.last_nullspace_yaw_applied_moment
++            ),
++            "locomotionNullspaceYawAllocationScale": (
++                self.last_nullspace_yaw_allocation_scale
++            ),
++            "locomotionNullspaceYawActiveContacts": (
++                self.last_nullspace_yaw_active_contacts.tolist()
++            ),
++            "locomotionNullspaceYawNetForceResidualN": (
++                self.last_nullspace_yaw_net_force_residual.tolist()
++            ),
++            "locomotionNullspaceYawRollPitchResidualNm": (
++                self.last_nullspace_yaw_roll_pitch_residual.tolist()
++            ),
++            "locomotionFlightTransitionSwitchCount": (
++                self.flight_contact_mode_switch_count
++            ),
+             "locomotionTouchdownPairHeightErrorM": (
+                 self.last_touchdown_pair_height_error.tolist()
+             ),
+@@ -2384,7 +3094,10 @@ class Solo12TrajectoryTrotController(Solo12CommandCrawlController):
+                 self.recovery_contact_wbc_entry_ramp_seconds
+             ),
+             "locomotionRecoveryContactWbcRouteMatched": (
+-                self.backward_impact_capture_prior_route >= 0.5
++                self.runtime_state.get(
++                    "missionRecoveryActive", 0.0
++                )
++                >= 0.5
+             ),
+             "locomotionTouchdownPairSyncShiftM": (
+                 self.touchdown_pair_sync_shift.tolist()

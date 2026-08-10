@@ -15,12 +15,22 @@ Each active Plan uses the same contract:
 - `Findings and decisions` records why important choices changed; durable rules are copied into design docs.
 - `Progress log` cites immutable Runs, Experiments, Revisions, verification records, scores, and tests.
 
-There is normally one active capability Plan. Follow-on work gets a new Plan instead of extending a completed acceptance contract.
+There is normally one primary active capability Plan, although orthogonal
+infrastructure and safety slices may overlap it. Follow-on work gets a new Plan
+instead of extending a completed acceptance contract. Every file in `plans/`
+must appear exactly once in this index; `bun run check:docs` enforces that
+coverage.
 
 ## Active plans
 
 | Plan | Outcome | Updated |
 | --- | --- | --- |
+| [Integrated Mission development](plans/integrated-mission-development.md) | Use one no-reset Mission as the shared north star for embodiment, Controller, and ML work while preserving local Skill tests for diagnosis. | 2026-07-28 |
+| [Solo12 robust speed transfer](plans/solo12-robust-speed-transfer.md) | Close support-phase, payload, friction, settling, and motion-quality gaps in the continuous start–run–impact–resume–stop mission without regressing accepted capabilities. | 2026-07-31 |
+| [Solo12 impact touchdown reflex](plans/solo12-impact-touchdown-reflex.md) | Give the current running Controller a subject-matched autonomous research lane, safely reject continuous touchdown synchronization, and route the next attempt to a contact-event or constrained-target mechanism. | 2026-07-31 |
+| [Solo12 physical running evidence](plans/solo12-physical-running-evidence.md) | Distinguish grounded fast trot from an airborne running trot using measured contact evidence, then attempt a bounded gait intervention without losing the complete speed Mission. | 2026-07-30 |
+| [Solo12 contact-coupled command control](plans/solo12-contact-coupled-command-control.md) | Make declared base-velocity and foot-contact observations causally govern propulsion and swing, then use the locked phase Judge to select Controller, bounded RL, or design reassessment. | 2026-07-28 |
+| [Solo12 self-righting inception](plans/solo12-self-righting-inception.md) | Decide from comparative static and bounded dynamic evidence whether the rigid source-grounded robot or a minimal passive recovery cage has a credible four-pose self-righting mechanism before Controller search or RL. | 2026-07-28 |
 | [Articulated delay-resilience loop](plans/articulated-delay-resilience-loop.md) | Remove delayed-observation left/right recovery regressions using complete no-reset Mission evidence and bounded Controller/RL authority. | 2026-07-25 |
 | [Self-righting capability and morphology study](plans/self-righting-capability.md) | Prove recovery from front, back, and side resting poses, comparing the current rigid body with an articulated torso before adding a waist to the robot design. | 2026-07-24 |
 
@@ -34,7 +44,15 @@ There is normally one active capability Plan. Follow-on work gets a new Plan ins
 
 | Plan | Outcome | Updated |
 | --- | --- | --- |
+| [Reproducible Run storage](plans/reproducible-run-storage.md) | Made compact, locally rendered Run evidence the default, moved historical Studio playback to WebGL, and reclaimed 76.15 GB from 1,259 verified legacy Runs. | 2026-08-10 |
+| [Live interactive Studio](plans/live-interactive-studio.md) | Let a human and Coding Agent launch, observe, command, perturb, diagnose, and compactly preserve an authoritative local MuJoCo session without a pre-baked full-rate trajectory. | 2026-08-05 |
 | [Repository artifact hygiene](plans/repository-artifact-hygiene.md) | Separated local immutable evidence from Git, retained a 55 MB fixture catalog, reduced the complete push bundle from 188 MB to 13 MB, and installed executable growth limits. | 2026-08-05 |
+| [Studio research timeline](plans/studio-research-timeline.md) | Made research Sessions, Experiments, Reviews, training lineage, and synchronized accepted/candidate replay legible in one human–Agent cockpit. | 2026-07-28 |
+| [Authority-scoped source identity](plans/authority-scoped-source-identity.md) | Split Evaluator, Training, and Hardware evidence into fail-closed executable source closures, so unrelated governance or presentation work no longer invalidates robot authority. | 2026-07-30 |
+| [Solo12 continuous locomotion envelope](plans/solo12-locomotion-envelope.md) | Executed and honestly verified one no-reset start, acceleration, fast-trot, deceleration, braking, and stable-stop capability; the readable teacher passed 27 protected regression cases, so localized residual learning was not warranted. | 2026-07-30 |
+| [Solo12 Policy actor cadence](plans/solo12-policy-actor-cadence.md) | Froze a 50 Hz zero-order-hold actor contract from deterministic Training checkpoints through Policy, Controller, Judge, and Studio; the deployment-bound selector rejected all non-material PPO checkpoints and retained the Program baseline. | 2026-07-29 |
+| [Phase-honest command evidence](plans/phase-honest-command-evidence.md) | Required every commanded phase to prove signed world-frame motion, rejected thrashing/no-motion false positives, corrected Research promotion semantics, and reclassified the Solo12 command foundation as failing. | 2026-07-28 |
+| [Bounded Studio derived cache](plans/bounded-studio-derived-cache.md) | Let humans and Agents repeatedly generate and open exact Studio views without duplicating replay bytes or growing local projection history without bound. | 2026-07-28 |
 | [Solo12 command foundation](plans/solo12-command-foundation.md) | Extended the readable four-beat mechanism into stop, forward, reverse, lateral, yaw, delayed, disturbed, and 20-second no-reset command-tour evidence while retaining standing and forward locomotion. | 2026-07-28 |
 | [Solo12 readable locomotion foundation](plans/solo12-readable-locomotion.md) | Established a four-beat source-grounded crawl under locked composite evidence, rejected a sliding false positive through Studio/contact inspection, retained standing, and fixed dense replay timing. | 2026-07-28 |
 | [Solo12 disturbance-standing capability](plans/solo12-disturbance-standing.md) | Established an Assembly-qualified modern quadruped standing capability across nominal, four-direction disturbance, plant variation, and latency cases, then improved its readable Controller through Mujica's autonomous research loop. | 2026-07-28 |
@@ -56,6 +74,8 @@ There is normally one active capability Plan. Follow-on work gets a new Plan ins
 | [Human-guided Research Briefs](plans/human-guided-research-briefs.md) | Bound human visual hypotheses into governed Agent/ML experiments without widening Judge authority. | 2026-07-24 |
 | [Human–AI debugging workspace](plans/human-ai-debugging-workspace.md) | Gave humans and Coding Agents one provenance-bound visual and headless debugging context. | 2026-07-23 |
 | [Driver command-lease watchdog](plans/driver-command-lease-watchdog.md) | Make the frozen Driver autonomously stop and latch when host commands disappear. | 2026-07-23 |
+| [Fail-closed decision deadlines](plans/fail-closed-decision-deadlines.md) | Reject late Controller or Policy decisions before dispatch and independently reject expired transport at the Driver watchdog. | 2026-07-23 |
+| [Fail-closed device health](plans/fail-closed-device-health.md) | Make negotiated device health a typed pre-Controller and pre-dispatch safety gate with immutable negative evidence. | 2026-07-23 |
 | [Frozen Driver Package deployment](plans/frozen-driver-package-deployment.md) | Bound the exact device-I/O package, executable, Harness source, and dependency locks to Bundle authorization, Capture, and Verification identities. | 2026-07-23 |
 | [Latched-stop fault isolation](plans/latched-stop-fault-isolation.md) | Isolated unsafe actuator channels, proved health while the Driver remained stop-latched, and required a new authorized session before any recovery actuation. | 2026-07-23 |
 | [Policy Revision shadow deployment](plans/policy-revision-shadow-deployment.md) | Ran a Judge-kept experimental neural Policy against device telemetry without promoting it or granting actuation authority, and removed its first-frame inference miss. | 2026-07-23 |

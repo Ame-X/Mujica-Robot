@@ -1,14 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "runtimeVersion": "0.2.0",
-  "runtimeSourceHash": "aae2efbb99820a86654f331dd823052def8ac27775e1b64517b8a23dde7190ed",
-  "harnessSourceHash": "20c755be988a7af1b7fe53cb58c9a35be2f5776c2cb448df9b032bdbf8f05cad",
+  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
   "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
   "benchmarkId": "starter-locomotion",
   "benchmarkHash": "29b64f7a293c771040448cc779b9d4e8b0a4c5b8baceb1dfc5a4c1559bbbbee9",
   "baselineAssemblyHash": "517277ebc49546f4cd6cffc8eb0dc64661e9c6fac38a875d09436cfb7120e5e3",
   "baselineControllerHash": "71f30a3d16a9409fb6d31724704f59d9a6db569191551859baed8fd9ee65ab67",
-  "objectiveHash": "6d3adef9c8edff39ff19efeacac7beca781653d6556fde30b2fdd64a64e8ac7f",
+  "objectiveHash": "5d6fa57fc5492f91e8f3f08c809d2031b556b78d867ef36941a1cd784854480b",
   "cases": [
     {
       "id": "nominal-forward",
@@ -18,5 +17,5 @@
       "weight": 1
     }
   ],
-  "lockHash": "2268e5631dfb2f276643e40bb531e83d5925b53a29e218a2a842f97201db8300"
+  "lockHash": "ade71d1a785705f321ead3a8ac22e7ecf761e15c984fa3671d13f03e2ec32d0c"
 }

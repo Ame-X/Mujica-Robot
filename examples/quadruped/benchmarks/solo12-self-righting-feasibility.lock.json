@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "runtimeVersion": "0.2.0",
+  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
+  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "benchmarkId": "solo12-self-righting-feasibility",
+  "benchmarkHash": "aea756586b908ac9458c0e44e7a23c74237af3d1e9eaf73825bffbfc239f0e75",
+  "baselineAssemblyHash": "f77b441411c25e75769489c0514eb9ec1d6075c642237b5fba79e20afb9e9a66",
+  "baselineControllerHash": "83cd98e495e9f6dd9bf0ec0e41f230d25a2d298f3a07ea90e769f6220b430ea4",
+  "objectiveHash": "467c0bffad1cc0b7adca95b85ddbbffefe118b3907423b010771bc7756624531",
+  "cases": [
+    {
+      "id": "fallen-left",
+      "taskHash": "daf17fae72fcc7d7f7d088d8f244928d3a1b28781c3755368110d45974d4ce51",
+      "scenarioHash": "c6de23067aed06975006479e77bccbcb64e2247663b9b86ecbcb49453f2103a8",
+      "seed": 1501,
+      "weight": 1
+    },
+    {
+      "id": "fallen-right",
+      "taskHash": "daf17fae72fcc7d7f7d088d8f244928d3a1b28781c3755368110d45974d4ce51",
+      "scenarioHash": "bfad53e774fa4b1774ee919402001632cf171ee843d2897574d9909470f17e5f",
+      "seed": 1502,
+      "weight": 1
+    },
+    {
+      "id": "fallen-front",
+      "taskHash": "daf17fae72fcc7d7f7d088d8f244928d3a1b28781c3755368110d45974d4ce51",
+      "scenarioHash": "0c92fdf58aa340d2176481b952ae58e261b818d0f7ce46d45bfbb118e26a45fd",
+      "seed": 1503,
+      "weight": 1
+    },
+    {
+      "id": "fallen-back",
+      "taskHash": "daf17fae72fcc7d7f7d088d8f244928d3a1b28781c3755368110d45974d4ce51",
+      "scenarioHash": "4d1be56d4f963a165a3d5e1a8f551c1ffccc35db784f316aae5f43f6fdfbf22f",
+      "seed": 1504,
+      "weight": 1
+    }
+  ],
+  "lockHash": "b12f44f329ab8fcf26ff7a6dd10180bc94df07f09211cc66d3d3b0bdda670736"
+}

@@ -23,11 +23,15 @@ The study is complete when it has:
 1. compared at least four materially different primary references;
 2. inspected at least two promising repositories through temporary shallow
    clones and recorded their exact commits;
-3. separated evidence for hardware, CAD, electronics, software, simulation
+3. covered at least three explicit discovery questions, including reusable
+   physical architecture, a mission-critical capability precedent, and
+   asset/license boundaries;
+4. separated evidence for hardware, CAD, electronics, software, simulation
    models, documentation, and trained artifacts;
-4. recorded license evidence and unresolved boundaries for each useful asset;
-5. chosen `adapt`, `fork`, `combine`, or `original` with a falsifiable reason;
-6. produced a bounded design brief and named the human visual-review point.
+5. recorded license evidence and unresolved boundaries for each useful asset;
+6. stated a search stop condition, known unknowns, and refresh triggers;
+7. chosen `adapt`, `fork`, `combine`, or `original` with a falsifiable reason;
+8. produced a bounded design brief and named the human visual-review point.
 
 The next Plan begins from that decision. It does not silently turn every
 reference into a dependency.
@@ -43,11 +47,13 @@ reference into a dependency.
 
 Core validates the study as a typed definition. It requires four distinct
 primary references, two exact 40-character Git commits with inspected paths,
-and separate status for hardware, CAD, electronics, software, simulation,
-trained weights, and documentation. Selected sources and repository inspection
-records must resolve back to the source ledger. `adapt`, `fork`, and `combine`
-must name selected sources. Asset reuse may be authorized only when at least one
-confined attribution record is present.
+at least three question-led discovery tracks, and separate status for hardware,
+CAD, electronics, software, simulation, trained weights, and documentation.
+Every track must resolve to declared repository or supplemental primary
+evidence. Selected sources and repository inspection records must resolve back
+to the source ledger. `adapt`, `fork`, and `combine` must name selected sources.
+Asset reuse may be authorized only when at least one confined attribution
+record is present.
 
 `mujica validate` runs this gate, while `project inspect` and Workspace project
 listing expose `RESEARCH_COMPLETE` or `DEMO_FIXTURE_ONLY`. A demo fixture may
@@ -81,6 +87,33 @@ Keep clones under a disposable directory outside the workspace. Do not commit
 downloaded screenshots, papers, videos, generated renders, or repository
 archives as research evidence. Stable links, commits, extracted engineering
 facts, and our own text/JSON are the durable record.
+
+Repository count is a guard against tunnel vision, not a definition of
+coverage. Start from search tracks that can change the architecture decision:
+
+- reusable embodiment and build evidence;
+- the hardest mission capability and its demonstrated physical mechanism;
+- simulation/model fidelity appropriate to the first Runtime;
+- whole-system integration, safety, calibration, and maintenance;
+- source, license, attribution, and redistribution boundaries.
+
+Each track names its evidence. The study may stop broad discovery when every
+mission-critical track has materially different primary evidence, the strongest
+reuse candidates have exact source identities, and the remaining uncertainty
+has become a named design probe rather than another vague search request.
+
+## Refresh protocol
+
+Stage 0 is historically immutable in intent but not eternally current. A
+targeted refresh is required when a new capability depends on an unstudied
+mechanism, repeated experiments expose a structural failure, the mission
+changes, a selected license changes, or upstream evidence becomes stale.
+
+The refresh appends sources or supplemental evidence, revisits the affected
+discovery track and decision rationale, and preserves the prior result. It does
+not restart broad research by default. If the new evidence changes `adapt`,
+`fork`, `combine`, or `original`, open a new embodiment Plan and suspend
+behavior-heavy work until the new baseline is qualified.
 
 ## Reuse routes
 

@@ -60,6 +60,26 @@ transition is recorded as `timedOut: true` and cannot count as satisfying the
 phase. This is intentionally not a generic predicate language. The bounded
 vocabulary has direct simulator and future device-telemetry meanings.
 
+Scenario v3 makes the disturbance start causal as well. An external push may
+retain a fixed `time` trigger, or use `measured-support` with:
+
+- an absolute earliest eligible time and a bounded trigger window;
+- a positive per-foot contact-force threshold;
+- a minimum number of supporting feet;
+- a minimum summed positive support force; and
+- a continuous qualification dwell.
+
+Runtime evaluates this predicate from the compiled contact-force sensors before
+the force is applied on the current control step. Qualification resets whenever
+one conjunct fails. If the window expires, Runtime emits
+`scenario.push-trigger-timeout` and applies no fallback disturbance. A
+successful trigger records the exact per-foot force vector, support count,
+summed force, qualifying interval, and applied start time in Events and
+trajectory evidence. Consequently a Case named “support phase” compares
+Controllers at the same measured physical condition even when their gait
+period or duty factor differs; a fixed clock cannot silently turn that Case
+into an airborne-phase impact.
+
 The active command changes when Runtime enters a phase. A Controller or Policy
 receives only that command through the declared Observation ABI; it does not
 receive phase id, Scenario id, seed, exit condition, remaining timeout, or

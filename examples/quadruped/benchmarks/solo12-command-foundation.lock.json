@@ -1,14 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "runtimeVersion": "0.2.0",
-  "runtimeSourceHash": "aae2efbb99820a86654f331dd823052def8ac27775e1b64517b8a23dde7190ed",
-  "harnessSourceHash": "20c755be988a7af1b7fe53cb58c9a35be2f5776c2cb448df9b032bdbf8f05cad",
+  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
   "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
   "benchmarkId": "solo12-command-foundation",
-  "benchmarkHash": "aa74b5a79a00be687841ef13248da7d90e2fd14d1796ab90659794e3d7d4cee6",
-  "baselineAssemblyHash": "ac34a7cff44f70633a4723ca14bf7af783e87a3769c584f37cf65366ee5b49a6",
-  "baselineControllerHash": "92f65aa74d017fa4fd86aec8e1832b1339d67dcbb9a849e988f965dd021de34e",
-  "objectiveHash": "f6515cdae89de3d3aa41c9ae841cbfddbb312a6df57cc91a560352949fae71dd",
+  "benchmarkHash": "4b5b9fc6f9cf392ee5329a73fc7fd2901da41f1cc211e0116554bb2d1e1dc33a",
+  "baselineAssemblyHash": "f77b441411c25e75769489c0514eb9ec1d6075c642237b5fba79e20afb9e9a66",
+  "baselineControllerHash": "3bdd43ee5c318f8c654eb62ceb9ba7b6ebfab6acfd53bc37df21d89c56822c04",
+  "objectiveHash": "564ea84c8dcbea5a6a80368a8d428db322eee6c78f3fb739f791e4eb37db5771",
   "cases": [
     {
       "id": "stand",
@@ -67,5 +66,5 @@
       "weight": 2.5
     }
   ],
-  "lockHash": "bbd62b725e2ab83f4c618f5eed17f1883c56d3b66774b49c62ccbab04e18bdcb"
+  "lockHash": "1e99b4ec674d786a6a7e67f5e2b98367dd115093cacf1d9ab478c19f9aaa76a6"
 }

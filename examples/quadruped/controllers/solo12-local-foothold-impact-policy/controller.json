@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "solo12-local-foothold-impact-policy",
+  "name": "Diagnostic Solo12 support-aware local-foothold policy",
+  "kind": "policy",
+  "policy": "solo12-local-foothold-impact-0545504e9dc84b9d",
+  "deterministic": true,
+  "execution": {
+    "kind": "deterministic-actor-hold-v1",
+    "periodSteps": 20,
+    "phaseSteps": 0,
+    "hold": "zero-order-hold"
+  }
+}

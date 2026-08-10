@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "id": "solo12-spine-recovery-probe",
+  "name": "Readable passive-spine Solo12 recovery mechanism probe",
+  "kind": "program",
+  "entry": "controller.py",
+  "interface": {
+    "requiredObservations": [
+      {"name": "joint-position", "size": 13},
+      {"name": "joint-velocity", "size": 13},
+      {"name": "base-height", "size": 1},
+      {"name": "base-orientation", "size": 4},
+      {"name": "base-velocity", "size": 6},
+      {"name": "foot-contact-force", "size": 4}
+    ],
+    "actionChannels": [
+      {"name": "joint-torque", "size": 12, "low": -2.5, "high": 2.5}
+    ]
+  },
+  "config": {
+    "maximumTorqueNm": 2.5,
+    "uprightTiltRad": 0.35,
+    "contactThresholdNewton": 1,
+    "kp": [9, 11, 11],
+    "kd": [0.45, 0.55, 0.55],
+    "tuckSeconds": 0.42,
+    "impulseSeconds": 0.28,
+    "braceSeconds": 0.34,
+    "settleSeconds": 0.46,
+    "captureTiltRadSide": 1.45,
+    "captureTiltRadSagittal": 1.5,
+    "captureMinimumSeconds": 0.05,
+    "sagittalClearanceAbductionRad": 1.6,
+    "sagittalImpulseHipRad": 1.25,
+    "sagittalBrakeHipRad": 1.05,
+    "sagittalCaptureHipDamping": 1.8,
+    "sagittalKneeRad": 1.6,
+    "sidePlantAbductionRad": 1.25,
+    "sideAirAbductionRad": 0.35,
+    "sidePlantDeploySeconds": 0.28,
+    "sidePlantHoldSeconds": 0.38,
+    "sideLandingDeploySeconds": 0.6,
+    "sideLandingHoldSeconds": 0.28,
+    "sideLandingHipRad": 0.4,
+    "sideLandingKneeRad": 1.2,
+    "sideSupportCaptureTiltRad": 0.5,
+    "sideSupportCaptureSeconds": 0.05,
+    "sideSupportAbductionRad": 1.25,
+    "riseSeconds": 1.6,
+    "homeTarget": [
+      0, 0.8, -1.6,
+      0, 0.8, -1.6,
+      0, -0.8, 1.6,
+      0, -0.8, 1.6
+    ]
+  },
+  "smokeTest": {
+    "assembly": "solo12-recovery-spine-roll",
+    "task": "solo12-self-right",
+    "scenario": "solo12-fallen-left",
+    "objective": "solo12-self-righting-feasibility"
+  }
+}

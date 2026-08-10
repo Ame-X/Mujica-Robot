@@ -48,6 +48,7 @@ A V2 Lab declares:
 - identity and human research program;
 - an execution lane: `controller`, `policy`, or `development`;
 - one primary locked Benchmark and optional locked regression Benchmarks;
+- optional locked, gating, reject-only screening cases;
 - exact editable files or directory closures;
 - forbidden dependency and Judge surfaces;
 - experiment count, training transition budget, and wall-clock ceiling;
@@ -56,7 +57,7 @@ A V2 Lab declares:
 
 An editable path ending in `/**` owns that directory recursively. Other entries own one exact file. Paths are confined to the robot project. Symlinks are never followed. Mujica snapshots the project source before invoking the Researcher and rejects any changed, added, or deleted path outside the declared closure.
 
-The Agent command receives a version-3 JSON request on stdin and runs with the
+The Agent command receives a version-4 JSON request on stdin and runs with the
 isolated robot folder as its working directory. It edits files directly and
 returns only proposal metadata:
 
@@ -68,6 +69,9 @@ returns only proposal metadata:
 }
 ```
 
+The request includes `proposalContract`, a machine-readable description of the
+required fields, exact id pattern, exhaustion form, and additional-property
+rule. This makes formatting errors diagnosable before the Researcher replies.
 The source diff, not a claimed list in the proposal, is authoritative.
 
 An optional `researchBrief` carries a verified Human Observation handoff. Its
@@ -79,12 +83,20 @@ Benchmark lock changed is stale and cannot execute. See [Human-guided Research
 Briefs](human-guided-research-briefs.md).
 
 After a KEEP/REVERT decision is locked, Mujica selects one deterministic
-primary-case witness and persists both accepted and exact candidate Simulation
-Runs before destroying the isolated workspace. The resulting Research Review
-preserves Judge and Brief lineage for post-experiment human inspection. It is
-not part of selection authority; a capture error is recorded without changing
-the verdict. See [Human-reviewed Research
-Outcomes](human-reviewed-research-outcomes.md).
+shared primary-case witness and persists both accepted and exact candidate
+Simulation Runs before destroying the isolated workspace. A candidate rejected
+by partial screening receives the same bounded capture attempt for one
+evaluated gate case. That Review is explicitly
+`non-promoting-screening`: it preserves the failure for diagnosis but cannot
+claim that the complete primary or regression suites ran. Capture re-executes
+only the selected case inside the Lab wall-clock deadline, verifies the locked
+result plus imported Run manifest and behavior-artifact hashes, and fails
+closed to an `UNAVAILABLE` Review if identity cannot be proven.
+
+The resulting Research Review preserves Judge and Brief lineage for
+post-experiment human inspection. It is never part of selection authority; a
+capture error is recorded without changing the verdict. See
+[Human-reviewed Research Outcomes](human-reviewed-research-outcomes.md).
 
 ## Execution lanes
 
@@ -134,6 +146,15 @@ Review and Charter remain the whole-robot acceptance authority.
 
 Each experiment receives a disposable copy of the robot project. Generated caches and prior mutable experiment directories are excluded; immutable Policies needed by the current Controller are included. Agent edits and all candidate execution happen in that copy.
 
+A Researcher must not depend on an undeclared path outside that copied project
+to construct its proposal. When an immutable but non-promoted diagnostic
+candidate seeds a later Lab, the seed must be copied into checked-in Lab source
+and its expected content hash bound by the human program and verified before
+use. Reaching back into `research-runs/` or assuming the original repository's
+virtualenv/layout is not a reproducible source closure. A future typed
+read-only-input declaration should make this copy-and-hash boundary native to
+the Lab manifest rather than leaving it to each Researcher.
+
 Before promotion, Mujica verifies that every original editable source still matches the experiment's before hash. It then stages accepted files and imported immutable artifacts, verifies their hashes, and atomically swaps the mutable pointers. A failed promotion restores the previous source bytes. REVERT and CRASH never copy candidate source into the project.
 
 This mechanism is deliberately independent of Git. Git remains useful human history, while Research Experiment identities and transactions remain valid for robot folders embedded in any workspace.
@@ -143,14 +164,70 @@ This mechanism is deliberately independent of Git. Git remains useful human hist
 Robot selection is lexicographic:
 
 1. Never regress a previously passing enforced gate.
-2. Prefer fewer enforced gate violations.
-3. At equal count, prefer lower normalized violation severity.
-4. At equal feasibility, require the declared minimum score improvement.
-5. Record sample, compute, model, component, and complexity costs in the score and evidence.
+2. Never exceed the Objective's allowed severity regression on a named,
+   still-failing protected capability gate.
+3. Prefer lower protected-gate severity.
+4. Prefer fewer enforced gate violations.
+5. At equal count, prefer lower normalized violation severity.
+6. At equal feasibility, require the declared minimum score improvement.
+7. Record sample, compute, model, component, and complexity costs in the score
+   and evidence.
+
+Protected gates are intentionally narrow. They prevent a candidate from buying
+smoothness or score by weakening the unresolved north-star behavior; they do
+not turn every diagnostic metric into an immovable constraint. The Objective
+and locked Benchmark own this declaration, not the Researcher.
 
 Policy training uses fixed environment transitions as its primary comparable sample budget. A wall-clock ceiling prevents runaway experiments and records platform-specific efficiency without pretending heterogeneous computers are identical. Runtime, Harness, dependencies, Trainer source, contracts, seed, budget, and model bytes remain part of Policy identity.
 
 Training reward is diagnostic. Only frozen-policy evaluation on locked Benchmarks governs promotion.
+
+Repeated locked-case execution may reuse Mujica's bounded derived evaluation
+cache. Cache identity includes the exact Runtime/Harness/dependency source,
+compiled model and execution contracts, candidate Controller or Policy,
+Task/Scenario/Objective, and seed. Readers verify exact key material and result
+bytes and fail closed on corruption. A cache hit changes only evaluation
+latency; it cannot publish evidence, decide KEEP, or become a Revision.
+
+### Reject-only screening
+
+A Controller or Policy Lab may name a non-empty subset of gating cases from its
+primary locked Benchmark:
+
+```json
+{
+  "screening": {
+    "cases": ["stand", "forward", "tour"],
+    "policy": "reject-on-gate-regression"
+  }
+}
+```
+
+The staged candidate runs those cases in declared order. After each case,
+Mujica compares the accumulated evidence with the matching accepted and
+locked-baseline cases using the normal passing-gate and protected-severity
+regression rules. The first gate reason writes immutable screening evidence,
+records the configured cases, evaluated prefix, and stopping case, returns
+`screened-revert`, skips later screening cases plus the rest of the primary
+suite and all regression suites. It may capture one exact, explicitly
+non-promoting Review witness from the evaluated prefix, but cannot label that
+witness as a whole-suite Review.
+
+A screening pass means only “not falsified cheaply.” It has no KEEP or
+promotion authority, so Mujica immediately continues to the complete primary
+Judge and all declared regressions. Candidate case results are reusable through
+the deterministic evaluation cache. Unknown or non-gating cases fail project
+validation, and Development Candidate Labs cannot use partial screening because
+their coupled semantic verifier already owns the complete proposed robot.
+
+A Lab targeting an already-declared protected capability may instead choose
+`reject-on-gate-regression-or-protected-failure`. It preserves the same
+relative no-regression rule and additionally rejects the evaluated prefix while
+any protected gate remains absolutely failing. Use it when a partial
+improvement is scientifically useful but cannot justify spending the complete
+primary and regression budget. The immutable screening result still records
+the reduced violation count and severity; it simply cannot masquerade as
+readiness for promotion evaluation.
 
 ## Agent topology
 

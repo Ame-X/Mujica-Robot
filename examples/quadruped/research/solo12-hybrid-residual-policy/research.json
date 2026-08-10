@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "id": "solo12-hybrid-residual-policy",
+  "name": "Solo12 trajectory-teacher locomotion and balance residual research",
+  "program": "research/solo12-hybrid-residual-policy/program.md",
+  "benchmark": "solo12-command-foundation",
+  "regressions": [
+    "solo12-disturbance-standing",
+    "solo12-readable-locomotion",
+    "solo12-locomotion-envelope",
+    "solo12-walk-push-resume",
+    "solo12-support-phase-impact-robustness"
+  ],
+  "execution": {
+    "kind": "policy",
+    "training": "solo12-hybrid-residual",
+    "controller": "solo12-command-residual-policy",
+    "referenceController": "solo12-command-crawl",
+    "seed": 1729
+  },
+  "editable": {
+    "paths": [
+      "trainers/solo12-hybrid-residual-ppo/**",
+      "training/solo12-hybrid-residual.training.json",
+      "controllers/solo12-command-residual-policy/controller.json"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 1,
+    "maxWallClockSeconds": 3600,
+    "maximumTrainingSteps": 262144
+  },
+  "minimumImprovement": 0.25,
+  "promotion": "policy-revision"
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-local-foothold-impact-ppo",
+  "name": "Solo12 contact-phase local foothold PPO",
+  "kind": "ppo",
+  "entry": "trainer.py",
+  "model": "model.py"
+}

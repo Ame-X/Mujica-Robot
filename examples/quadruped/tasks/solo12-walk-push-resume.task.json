@@ -1,0 +1,99 @@
+{
+  "version": 8,
+  "id": "solo12-walk-push-resume",
+  "name": "Walk, absorb one bounded push, stabilize, resume, and stop",
+  "durationSeconds": 8.5,
+  "controlHz": 1000,
+  "healthyHeight": [0.12, 0.35],
+  "terminateOnFall": false,
+  "compatibleAssemblies": ["solo12-informed"],
+  "missionPhases": [
+    {
+      "id": "approach",
+      "name": "Walk forward until the external push begins",
+      "intent": "operate",
+      "requiredCapabilities": ["walking", "command-tracking"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.12, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "external-push-start",
+        "timeoutSeconds": 2.5
+      }
+    },
+    {
+      "id": "impact",
+      "name": "Keep the walking command during the bounded push",
+      "intent": "disturbance",
+      "requiredCapabilities": ["walking", "impact-tolerance"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.12, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "external-push-end",
+        "timeoutSeconds": 0.3
+      }
+    },
+    {
+      "id": "recover",
+      "name": "Stabilize without resetting the robot or world",
+      "intent": "recover",
+      "requiredCapabilities": ["disturbance-recovery"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "recovery-stable",
+        "timeoutSeconds": 2
+      }
+    },
+    {
+      "id": "resume",
+      "name": "Resume the same forward mission after stabilization",
+      "intent": "resume",
+      "requiredCapabilities": ["walking", "mission-resumption"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.12, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 2
+      }
+    },
+    {
+      "id": "stop",
+      "name": "Brake and hold after the resumed walk",
+      "intent": "stop",
+      "requiredCapabilities": ["controlled-stop"],
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0, 0],
+        "yawRateRadPerSec": 0
+      },
+      "exit": {
+        "kind": "elapsed",
+        "afterSeconds": 1.5
+      }
+    }
+  ],
+  "recoveryTarget": {
+    "minimumBaseHeightM": 0.2,
+    "maximumBodyTiltRad": 0.1,
+    "maximumLinearSpeedMps": 0.04,
+    "maximumAngularSpeedRadPerSec": 0.08,
+    "holdSeconds": 0.3
+  },
+  "recoveryRelapse": {
+    "minimumBaseHeightM": 0.18,
+    "maximumBodyTiltRad": 0.35,
+    "holdSeconds": 0.1
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "version": 2,
+  "id": "solo12-in-motion-impact-parameter",
+  "name": "Solo12 continuous-gait impact rejection residual",
+  "assembly": "solo12-informed",
+  "trainer": "solo12-in-motion-impact-parameter-ppo",
+  "priorController": "solo12-running-analytic",
+  "curriculumSampling": "step-share",
+  "curriculum": [
+    {
+      "id": "focused-continuous-impact",
+      "role": "skill",
+      "task": "solo12-in-motion-impact-training",
+      "scenarios": [
+        "solo12-envelope-lateral-impact",
+        "solo12-envelope-loaded-impact",
+        "solo12-envelope-slippery-impact"
+      ],
+      "episodeStartPhase": "impact",
+      "episodeEndPhase": "recover",
+      "weight": 3
+    },
+    {
+      "id": "continuous-impact-mission",
+      "role": "mission",
+      "task": "solo12-robust-speed-mission",
+      "scenarios": [
+        "solo12-envelope-lateral-impact",
+        "solo12-envelope-loaded-impact",
+        "solo12-envelope-slippery-impact"
+      ],
+      "weight": 0
+    }
+  ],
+  "promotionBenchmark": "solo12-robust-speed-mission",
+  "totalSteps": 16384,
+  "rolloutSteps": 1024,
+  "epochs": 4,
+  "minibatchSize": 128,
+  "learningRate": 0.00015,
+  "gamma": 0.995,
+  "gaeLambda": 0.97,
+  "clipRatio": 0.15,
+  "entropyCoefficient": 0.0005,
+  "residualPenalty": 0.03,
+  "qualityReward": {
+    "jointAcceleration": 0.01,
+    "bodyAngularAcceleration": 0.08,
+    "jointJerk": 0.1,
+    "bodyAngularJerk": 0.08,
+    "actionSlew": 0.1,
+    "actuatorSaturation": 0.15,
+    "footSlip": 0.15,
+    "footImpact": 0.08,
+    "selfCollisionClearance": {
+      "weight": 2,
+      "minimumMarginM": 0.008,
+      "penetrationWeight": 8
+    }
+  },
+  "missionReward": {
+    "commandProgress": 3,
+    "velocityTracking": 3,
+    "decelerationTracking": 5,
+    "yawTracking": 4,
+    "crossTrackPenalty": 4,
+    "bodyTiltPenalty": 8,
+    "stopStability": 3,
+    "airborneRunning": {
+      "weight": 10,
+      "minimumCommandSpeedMps": 0.25
+    },
+    "recoverySuccess": 100,
+    "recoveryRelapsePenalty": 150,
+    "phaseTimeoutPenalty": 200,
+    "timeoutFreeCompletion": 100
+  },
+  "deterministicCheckpoint": {
+    "scope": "curriculum-suite",
+    "everySteps": 8192,
+    "minimumSteps": 8192,
+    "includeInitialProgramPolicy": true,
+    "probesPerScenario": 1,
+    "actorExecution": {
+      "kind": "deterministic-actor-hold-v1",
+      "periodSteps": 20,
+      "phaseSteps": 0,
+      "hold": "zero-order-hold"
+    }
+  }
+}

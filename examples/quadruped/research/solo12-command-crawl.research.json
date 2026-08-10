@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "id": "solo12-command-crawl",
+  "name": "Solo12 phase-honest readable command crawl",
+  "benchmark": "solo12-command-foundation",
+  "assembly": "solo12-informed",
+  "controller": "solo12-command-crawl",
+  "program": "SOLO12_COMMAND_AUTORESEARCH.md",
+  "editable": {
+    "path": "controllers/solo12-command-crawl/controller.json",
+    "parameters": [
+      {
+        "path": "/config/hipAmplitudeRad",
+        "minimum": 0.07,
+        "maximum": 0.25,
+        "step": 0.02,
+        "directionOrder": ["increase", "decrease"]
+      },
+      {
+        "path": "/config/reverseHipAmplitudeRad",
+        "minimum": 0.15,
+        "maximum": 0.4,
+        "step": 0.025,
+        "directionOrder": ["increase", "decrease"]
+      },
+      {
+        "path": "/config/lateralHalfStrokeM",
+        "minimum": 0.0125,
+        "maximum": 0.04,
+        "step": 0.0025,
+        "directionOrder": ["increase", "decrease"]
+      },
+      {
+        "path": "/config/yawTangentialHalfStrokeM",
+        "minimum": 0.0125,
+        "maximum": 0.04,
+        "step": 0.0025,
+        "directionOrder": ["increase", "decrease"]
+      },
+      {
+        "path": "/config/frequencyHz",
+        "minimum": 0.8,
+        "maximum": 1.4,
+        "step": 0.1,
+        "directionOrder": ["increase", "decrease"]
+      },
+      {
+        "path": "/config/lateralFrequencyScale",
+        "minimum": 0.75,
+        "maximum": 1.5,
+        "step": 0.1,
+        "directionOrder": ["increase", "decrease"]
+      },
+      {
+        "path": "/config/kneeLiftRad",
+        "minimum": 0.18,
+        "maximum": 0.36,
+        "step": 0.02,
+        "directionOrder": ["increase", "decrease"]
+      }
+    ]
+  },
+  "minimumImprovement": 0.01,
+  "maxIterations": 24
+}

@@ -1,0 +1,55 @@
+{
+  "version": 2,
+  "id": "solo12-walk-push-resume",
+  "name": "Solo12 walk, four-direction impact, recover, resume, and stop",
+  "kind": "mission-suite",
+  "resetPolicy": "between-cases",
+  "requiredCapabilities": [
+    "walking",
+    "command-tracking",
+    "impact-tolerance",
+    "disturbance-recovery",
+    "mission-resumption",
+    "controlled-stop"
+  ],
+  "objective": "solo12-walk-push-resume",
+  "baseline": {
+    "assembly": "solo12-informed",
+    "controller": "solo12-command-crawl"
+  },
+  "compatibleAssemblies": ["solo12-informed"],
+  "cases": [
+    {
+      "id": "push-forward",
+      "task": "solo12-walk-push-resume",
+      "scenario": "solo12-walk-push-forward",
+      "seed": 2901,
+      "weight": 1,
+      "gating": true
+    },
+    {
+      "id": "push-backward",
+      "task": "solo12-walk-push-resume",
+      "scenario": "solo12-walk-push-backward",
+      "seed": 2902,
+      "weight": 1,
+      "gating": true
+    },
+    {
+      "id": "push-left",
+      "task": "solo12-walk-push-resume",
+      "scenario": "solo12-walk-push-left",
+      "seed": 2903,
+      "weight": 1.5,
+      "gating": true
+    },
+    {
+      "id": "push-right",
+      "task": "solo12-walk-push-resume",
+      "scenario": "solo12-walk-push-right",
+      "seed": 2904,
+      "weight": 1.5,
+      "gating": true
+    }
+  ]
+}

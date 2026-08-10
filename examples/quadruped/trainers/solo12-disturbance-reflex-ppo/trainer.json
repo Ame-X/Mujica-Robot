@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "solo12-disturbance-reflex-ppo",
+  "name": "Solo12 state-triggered disturbance reflex PPO",
+  "kind": "ppo",
+  "entry": "trainer.py",
+  "model": "model.py"
+}

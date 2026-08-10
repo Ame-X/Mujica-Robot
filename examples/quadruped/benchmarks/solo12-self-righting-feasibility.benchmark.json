@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "solo12-self-righting-feasibility",
+  "name": "Solo12 four-pose self-righting mechanism feasibility",
+  "objective": "solo12-self-righting-feasibility",
+  "baseline": {
+    "assembly": "solo12-informed",
+    "controller": "solo12-recovery-probe"
+  },
+  "compatibleAssemblies": [
+    "solo12-informed",
+    "solo12-recovery-cage",
+    "solo12-recovery-rocker",
+    "solo12-recovery-rocker-skids",
+    "solo12-recovery-spine-roll",
+    "solo12-recovery-spine-active"
+  ],
+  "cases": [
+    {
+      "id": "fallen-left",
+      "task": "solo12-self-right",
+      "scenario": "solo12-fallen-left",
+      "seed": 1501,
+      "weight": 1
+    },
+    {
+      "id": "fallen-right",
+      "task": "solo12-self-right",
+      "scenario": "solo12-fallen-right",
+      "seed": 1502,
+      "weight": 1
+    },
+    {
+      "id": "fallen-front",
+      "task": "solo12-self-right",
+      "scenario": "solo12-fallen-front",
+      "seed": 1503,
+      "weight": 1
+    },
+    {
+      "id": "fallen-back",
+      "task": "solo12-self-right",
+      "scenario": "solo12-fallen-back",
+      "seed": 1504,
+      "weight": 1
+    }
+  ]
+}

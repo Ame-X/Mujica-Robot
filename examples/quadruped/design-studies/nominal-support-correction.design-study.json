@@ -67,7 +67,8 @@
           "minimumSuccessfulScenarios": 4,
           "minimumSelfRightingSuccess": 1,
           "maximumDisallowedCollisionSteps": 0,
-          "minimumJointLimitMarginRad": 0.02
+          "minimumJointLimitMarginRad": 0.02,
+          "minimumFourFootSupportDwellSeconds": 0.05
         },
         "switchBackIf": "Any frozen resting orientation lacks a collision-free transition from body reorientation into stable four-foot support after a bounded readable-controller search."
       }
@@ -102,7 +103,8 @@
           "minimumSuccessfulScenarios": 4,
           "minimumSelfRightingSuccess": 1,
           "maximumDisallowedCollisionSteps": 0,
-          "minimumJointLimitMarginRad": 0.02
+          "minimumJointLimitMarginRad": 0.02,
+          "minimumFourFootSupportDwellSeconds": 0.05
         },
         "switchBackIf": "The over-centre candidate cannot create and retain four-foot support in front/back recovery, or its larger workspace introduces collision or joint-limit failures."
       }

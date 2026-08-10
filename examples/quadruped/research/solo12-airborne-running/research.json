@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "id": "solo12-airborne-running",
+  "name": "Solo12 airborne-running gait research",
+  "program": "research/solo12-airborne-running/program.md",
+  "benchmark": "solo12-support-phase-impact-robustness",
+  "regressions": [
+    "solo12-robust-speed-mission",
+    "solo12-locomotion-envelope",
+    "solo12-command-foundation",
+    "solo12-disturbance-standing",
+    "solo12-readable-locomotion",
+    "solo12-walk-push-resume"
+  ],
+  "screening": {
+    "cases": [
+      "loaded-backward-support-phase",
+      "lateral-nominal-support-phase",
+      "slippery-tilted-support-phase",
+      "slippery-loaded-diagonal-gap"
+    ],
+    "policy": "reject-on-gate-regression-or-protected-failure"
+  },
+  "execution": {
+    "kind": "controller",
+    "assembly": "solo12-informed",
+    "controller": "solo12-command-crawl"
+  },
+  "editable": {
+    "paths": [
+      "controllers/solo12-command-crawl/controller.json",
+      "controllers/solo12-command-crawl/controller.py",
+      "controllers/solo12-command-crawl/trajectory_trot.py"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 1,
+    "maxWallClockSeconds": 1200
+  },
+  "minimumImprovement": 0.01,
+  "promotion": "robot-revision"
+}

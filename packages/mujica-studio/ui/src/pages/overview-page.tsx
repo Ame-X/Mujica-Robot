@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   ArrowRight,
+  BookOpenCheck,
   Bot,
   CheckCircle2,
   CircleDot,
@@ -48,7 +49,10 @@ export function OverviewPage({ manifest }: { manifest: StudioRouteManifest }): R
   if (!data) return <RouteLoading />;
 
   const activeStages = data.charter.capabilityStages.filter((stage) => stage.status === "active");
-  const emphasis = data.currentDesignProbe?.result?.nextDevelopmentEmphasis;
+  const designSeries = data.currentDesignSeries?.result;
+  const emphasis = designSeries?.route?.nextDevelopmentEmphasis
+    ?? data.currentDesignProbe?.result?.nextDevelopmentEmphasis;
+  const inceptionStudy = data.inception.study;
   return (
     <>
       <PageHeading
@@ -69,6 +73,80 @@ export function OverviewPage({ manifest }: { manifest: StudioRouteManifest }): R
         <Stat icon={FlaskConical} label="Experiments" value={data.counts.researchExperiments} detail={`${data.counts.researchSessions} governed sessions`} />
         <Stat icon={GitBranch} label="Revisions" value={data.counts.revisions} detail="Kept robot lineage" />
       </section>
+
+      {designSeries ? (
+        <Card className="mb-5 border-amber-300/15 bg-amber-300/[0.025]">
+          <CardHeader>
+            <div className="flex flex-wrap gap-2">
+              <Badge variant="warning">
+                <FlaskConical className="size-3" /> Causal experiment memory
+              </Badge>
+              <Badge variant="success">retain {designSeries.retainedProbe}</Badge>
+              <Badge variant="secondary">
+                {designSeries.sourceClosureComplete ? "source-frozen" : "legacy result-only"}
+              </Badge>
+            </div>
+            <CardTitle>
+              {designSeries.route?.nextDevelopmentEmphasis} → {designSeries.route?.nextSurface}
+            </CardTitle>
+            <CardDescription>{designSeries.route?.rationale}</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 pt-0 md:grid-cols-[1fr_1fr]">
+            <div className="rounded-lg bg-white/[0.035] p-4">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Exhausted intervention classes
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {(designSeries.exhaustedInterventionClasses ?? []).map((item) => (
+                  <Badge key={item} variant="destructive">{item}</Badge>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-lg bg-white/[0.035] p-4 text-xs leading-5 text-slate-400">
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Exit condition
+              </div>
+              {designSeries.route?.switchCondition}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <Card className="mb-5 overflow-hidden bg-[radial-gradient(circle_at_90%_0%,rgba(167,139,250,0.12),transparent_38%),rgba(2,6,23,0.62)]">
+        <CardHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={data.inception.status === "RESEARCH_COMPLETE" ? "success" : "warning"}>
+              <BookOpenCheck className="size-3" /> Stage 0 · {data.inception.status}
+            </Badge>
+            {inceptionStudy ? <Badge>{inceptionStudy.decision.route}</Badge> : null}
+          </div>
+          <CardTitle>Project inception research</CardTitle>
+          <CardDescription>
+            {inceptionStudy
+              ? `${inceptionStudy.discovery.tracks.length} question-led tracks · ${inceptionStudy.sources.length} repository references · ${inceptionStudy.decision.selectedSources.join(", ")} selected`
+              : `${data.inception.purpose ?? "Harness fixture"} · promotion requires ${data.inception.promotionGate ?? "a Prior Art Study"}`}
+          </CardDescription>
+        </CardHeader>
+        {inceptionStudy ? (
+          <CardContent className="grid gap-4 pt-0 lg:grid-cols-[1fr_1fr]">
+            <div>
+              <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Discovery tracks</div>
+              <div className="flex flex-wrap gap-2">
+                {inceptionStudy.discovery.tracks.map((track) => <Badge key={track.id} variant="secondary">{track.id}</Badge>)}
+              </div>
+            </div>
+            <div>
+              <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Known unknowns</div>
+              <ul className="space-y-1 text-xs leading-5 text-slate-400">
+                {inceptionStudy.discovery.knownUnknowns.slice(0, 3).map((item) => <li key={item}>· {item}</li>)}
+              </ul>
+              <p className="mt-2 font-mono text-[10px] text-slate-600">
+                refresh on {inceptionStudy.discovery.refreshTriggers.join(" · ")}
+              </p>
+            </div>
+          </CardContent>
+        ) : null}
+      </Card>
 
       <div className="grid gap-5 xl:grid-cols-[1.1fr_0.9fr]">
         <Card className="overflow-hidden bg-[radial-gradient(circle_at_10%_0%,rgba(34,211,238,0.12),transparent_42%),rgba(2,6,23,0.62)]">

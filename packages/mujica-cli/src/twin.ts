@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { confined, hashJson, loadProject, sha256 } from "@mujica/core";
 import { success } from "./contract";
 import { verifyHardwareBundleIntegrity, verifyHardwareCaptureIntegrity } from "./hardware";
-import { harnessSourceHash, invokeRuntime, runtimeSourceHash, runtimeVersion } from "./runtime";
-import { writeStudioSnapshot } from "@mujica/studio";
+import { defaultReplaySettings, harnessSourceHash, invokeRuntime, runtimeSourceHash, runtimeVersion } from "./runtime";
+import { pruneReplayCache, writeStudioSnapshot } from "@mujica/studio";
 
 async function exists(path: string): Promise<boolean> {
   try { await stat(path); return true; }
@@ -194,7 +194,7 @@ export async function twinStudioCommand(projectDir: string, auditId: string) {
     || audit.manifest.identity.stateContractHash !== source.stateContractHash
   ) throw new Error(`Digital Twin Audit '${auditId}' no longer matches its immutable Capture and Bundle`);
 
-  const settings = { width: 640, height: 480, stride: 1, camera: { azimuth: 135, elevation: -22, distance: 1.4 } };
+  const settings = defaultReplaySettings;
   const runtimeHash = await runtimeSourceHash();
   const measuredReplay = await invokeRuntime("render-replay", {
     runtimeVersion,
@@ -266,11 +266,18 @@ export async function twinStudioCommand(projectDir: string, auditId: string) {
       predictionReplay: { path: predictedReplay.path, manifest: predictedReplay.manifest },
     },
   });
+  const replayRetention = await pruneReplayCache(join(source.project.rootDir, ".mujica", "replays"), {
+    preserve: [measuredReplay.id, predictedReplay.id],
+    measure: false,
+  });
   return success("studio", {
     id: studio.id,
     snapshotHash: studio.snapshotHash,
     path: studio.path,
     indexPath: studio.indexPath,
+    openPath: studio.openPath,
+    retention: studio.retention,
+    replayRetention,
     selectedRun: null,
     comparisonRun: null,
     twinAudit: {
@@ -280,8 +287,8 @@ export async function twinStudioCommand(projectDir: string, auditId: string) {
       episodeId: source.episode.id,
       transitionCount: audit.manifest.transitionCount,
     },
-    replay: { id: measuredReplay.id, path: measuredReplay.path, frameCount: measuredReplay.manifest.frameCount, cached: measuredReplay.cached },
-    comparisonReplay: { id: predictedReplay.id, path: predictedReplay.path, frameCount: predictedReplay.manifest.frameCount, cached: predictedReplay.cached },
+    replay: { id: measuredReplay.id, path: measuredReplay.path, frameCount: measuredReplay.manifest.frameCount, sourceFrameCount: measuredReplay.manifest.sourceFrameCount, sampling: measuredReplay.manifest.sampling, cached: measuredReplay.cached },
+    comparisonReplay: { id: predictedReplay.id, path: predictedReplay.path, frameCount: predictedReplay.manifest.frameCount, sourceFrameCount: predictedReplay.manifest.sourceFrameCount, sampling: predictedReplay.manifest.sampling, cached: predictedReplay.cached },
   }, source.project, [
     { kind: "hardware-replay", id: measuredReplay.id, path: measuredReplay.path, immutable: true },
     { kind: "simulation-replay", id: predictedReplay.id, path: predictedReplay.path, immutable: true },

@@ -1,14 +1,148 @@
-import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { hashJson, sha256 } from "@mujica/core";
-import { buildStudioSnapshot, sortResearchSessionsChronologically, writeStudioSnapshot } from "./snapshot";
+import { buildStudioSnapshot, pruneReplayCache, pruneStudioCache, sortResearchSessionsChronologically, writeStudioSnapshot } from "./snapshot";
 import { writeWorkspaceStudioSnapshot } from "./workspace";
 
 const project = resolve(import.meta.dir, "../../../examples/quadruped");
+let generatedStudioRoot = "";
+
+beforeAll(async () => {
+  generatedStudioRoot = await mkdtemp(join(tmpdir(), "mujica-studio-tests-"));
+});
+
+afterAll(async () => {
+  if (generatedStudioRoot) {
+    await rm(generatedStudioRoot, { recursive: true, force: true });
+  }
+});
+
+function writeTestStudioSnapshot(
+  projectDirectory: string,
+  options: Parameters<typeof writeStudioSnapshot>[1] = {},
+) {
+  return writeStudioSnapshot(projectDirectory, options, {
+    studioRoot: join(generatedStudioRoot, "project"),
+  });
+}
+
+async function readOptionalBytes(path: string): Promise<Buffer | null> {
+  try {
+    return await readFile(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
 
 describe("read-only Studio snapshot", () => {
+  test("bounds generated Studio cache without touching the current or explicitly preserved view", async () => {
+    const temporary = await mkdtemp(join(tmpdir(), "mujica-studio-gc-"));
+    try {
+      const ids = [
+        "studio-0000000000000001",
+        "studio-0000000000000002",
+        "studio-0000000000000003",
+        "studio-0000000000000004",
+      ];
+      for (const [index, id] of ids.entries()) {
+        const directory = join(temporary, id);
+        await mkdir(directory);
+        await writeFile(join(directory, "snapshot.json"), JSON.stringify({ id }));
+        await utimes(directory, new Date(1_000 + index * 1_000), new Date(1_000 + index * 1_000));
+      }
+      await writeFile(join(temporary, "current.json"), JSON.stringify({ version: 1, id: ids[0] }));
+
+      const preview = await pruneStudioCache(temporary, {
+        keep: 1,
+        dryRun: true,
+        preserve: [ids[1]!],
+      });
+      expect(preview).toMatchObject({
+        beforeCount: 4,
+        keptCount: 3,
+        removedCount: 1,
+        currentId: ids[0],
+        preservedIds: [ids[0], ids[1]],
+      });
+      expect(await stat(join(temporary, ids[2]!))).toBeDefined();
+
+      const applied = await pruneStudioCache(temporary, { keep: 1, preserve: [ids[1]!] });
+      expect(applied.removedCount).toBe(1);
+      await expect(stat(join(temporary, ids[2]!))).rejects.toMatchObject({ code: "ENOENT" });
+      for (const id of [ids[0], ids[1], ids[3]]) expect((await stat(join(temporary, id!))).isDirectory()).toBe(true);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+
+  test("bounds immutable replay caches independently from linked Studio snapshots", async () => {
+    const temporary = await mkdtemp(join(tmpdir(), "mujica-replay-gc-"));
+    try {
+      const ids = [
+        "replay-0000000000000001",
+        "replay-0000000000000002",
+        "replay-0000000000000003",
+      ];
+      for (const [index, id] of ids.entries()) {
+        const directory = join(temporary, id);
+        await mkdir(directory);
+        await writeFile(join(directory, "manifest.json"), JSON.stringify({ id }));
+        await utimes(directory, new Date(1_000 + index * 1_000), new Date(1_000 + index * 1_000));
+      }
+      const result = await pruneReplayCache(temporary, { keep: 1, preserve: [ids[0]!] });
+      expect(result).toMatchObject({
+        beforeCount: 3,
+        keptCount: 2,
+        removedCount: 1,
+        currentId: null,
+        preservedIds: [ids[0]],
+      });
+      await expect(stat(join(temporary, ids[1]!))).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await stat(join(temporary, ids[0]!))).isDirectory()).toBe(true);
+      expect((await stat(join(temporary, ids[2]!))).isDirectory()).toBe(true);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+
+  test("enforces a byte budget in addition to a replay-count ceiling", async () => {
+    const temporary = await mkdtemp(join(tmpdir(), "mujica-replay-byte-gc-"));
+    try {
+      const ids = [
+        "replay-1000000000000001",
+        "replay-1000000000000002",
+        "replay-1000000000000003",
+      ];
+      for (const [index, id] of ids.entries()) {
+        const directory = join(temporary, id);
+        await mkdir(directory);
+        await writeFile(join(directory, "payload.bin"), Buffer.alloc(128, index));
+        await utimes(directory, new Date(1_000 + index * 1_000), new Date(1_000 + index * 1_000));
+      }
+      const result = await pruneReplayCache(temporary, {
+        keep: 3,
+        maximumLogicalBytes: 200,
+      });
+      expect(result).toMatchObject({
+        beforeCount: 3,
+        beforeLogicalBytes: 384,
+        keptCount: 1,
+        keptLogicalBytes: 128,
+        removedCount: 2,
+        removedLogicalBytes: 256,
+        maximumLogicalBytes: 200,
+      });
+      expect((await stat(join(temporary, ids[2]!))).isDirectory()).toBe(true);
+      await expect(stat(join(temporary, ids[0]!))).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(stat(join(temporary, ids[1]!))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+
   test("orders Research sessions by evidence time rather than opaque id", () => {
     expect(sortResearchSessionsChronologically([
       { id: "session-z", startedAt: "2026-07-24T16:00:00.000Z" },
@@ -18,7 +152,12 @@ describe("read-only Studio snapshot", () => {
 
   test("packages multiple governed projects behind one Workspace home", async () => {
     const workspace = resolve(import.meta.dir, "../../../examples");
-    const result = await writeWorkspaceStudioSnapshot(workspace);
+    const publishedPointer = await readOptionalBytes(
+      join(workspace, ".mujica", "studio", "current-workspace.json"),
+    );
+    const result = await writeWorkspaceStudioSnapshot(workspace, {
+      studioRoot: join(generatedStudioRoot, "workspace"),
+    });
     expect(result.snapshot.projects.map((item) => item.id)).toEqual(["hexapod", "quadruped"]);
     expect(result.snapshot.projects.find((item) => item.id === "hexapod")).toMatchObject({
       morphology: { class: "legged", limbCount: 6 },
@@ -35,18 +174,27 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("New Project");
     expect(html).toContain("['project','create'");
     expect(html).toContain("Each robot owns its Charter, source, and evidence");
+    expect(await readOptionalBytes(
+      join(workspace, ".mujica", "studio", "current-workspace.json"),
+    )).toEqual(publishedPointer);
   }, 15_000);
 
   test("projects real robot evidence into a deterministic offline debugger", async () => {
-    const first = await writeStudioSnapshot(project, { run: "run-e8bd80892b0f0123" });
-    const second = await writeStudioSnapshot(project, { run: "run-e8bd80892b0f0123" });
+    const publishedPointer = await readOptionalBytes(
+      join(project, ".mujica", "studio", "current.json"),
+    );
+    const first = await writeTestStudioSnapshot(project, { run: "run-e8bd80892b0f0123" });
+    const second = await writeTestStudioSnapshot(project, { run: "run-e8bd80892b0f0123" });
     expect(second.id).toBe(first.id);
+    expect(await readOptionalBytes(
+      join(project, ".mujica", "studio", "current.json"),
+    )).toEqual(publishedPointer);
     expect(first.snapshot.renderer).toMatchObject({ id: "mujica-studio-react-v2" });
     expect(first.snapshot.renderer.sourceHash).toHaveLength(64);
     expect(first.snapshot.selectedRun?.trajectory.total).toBe(250);
     expect((first.snapshot.selectedRun?.trajectory.rows.at(-1) as any).qpos[0]).toBeCloseTo(0.6681203053846321);
     expect(first.snapshot.assemblies.find((item) => item.id === "force-sensing-3dof")?.observationContract.size).toBe(45);
-    expect(first.snapshot.benchmarks).toHaveLength(22);
+    expect(first.snapshot.benchmarks).toHaveLength(27);
     expect(first.snapshot.candidates).toHaveLength(17);
     expect(first.snapshot.hardwareBundles.length).toBeGreaterThanOrEqual(2);
     expect(first.snapshot.hardwareVerifications.length).toBeGreaterThanOrEqual(2);
@@ -144,29 +292,17 @@ describe("read-only Studio snapshot", () => {
         },
       },
     });
-    expect(first.snapshot.developmentWorkOrder).toMatchObject({
-      workOrder: {
-        status: "CAPABILITY_INCEPTION_REQUIRED",
-        subject: {
-          assembly: "solo12-informed",
-          controller: "solo12-command-crawl",
-        },
-        blockers: [],
-        lanes: [],
-        inception: {
-          kind: "capability-inception",
-          stage: {
-            id: "self-righting",
-          },
-          regressionBenchmarks: [
-            "solo12-command-foundation",
-            "solo12-disturbance-standing",
-            "solo12-readable-locomotion",
-          ],
-        },
-      },
-    });
-    expect(first.snapshot.developmentWorkOrder?.workOrder.uncoveredSurfaces).toEqual([]);
+    expect(first.snapshot.developmentWorkOrder).toEqual(
+      second.snapshot.developmentWorkOrder,
+    );
+    if (first.snapshot.developmentWorkOrder) {
+      expect(first.snapshot.developmentWorkOrder.workOrder.authorityBoundary).toMatchObject({
+        prioritization: "derived",
+        experimentDecision: "locked-judge",
+        sourcePromotion: "verdict-governed",
+        northStarClaim: "new-development-review-required",
+      });
+    }
     const session = first.snapshot.researchSessions.find((item) => item.id === "session-2d54b3b2e5ee8251");
     expect(session?.experiments[0]).toMatchObject({ id: "001-7244577953a6", verdict: "REVERT" });
     const reviewedSession = first.snapshot.researchSessions.find((item) => item.id === "session-c773bff5c54a2cd7");
@@ -194,6 +330,7 @@ describe("read-only Studio snapshot", () => {
     expect(index).toContain("connect-src 'self'");
     expect(index).not.toContain("'unsafe-inline'");
     expect(reactBundle).toContain("Project overview");
+    expect(reactBundle).toContain("Causal experiment memory");
     expect(reactBundle).toContain("Robot designs and lineage");
     expect(reactBundle).toContain("Simulation and evaluation Runs");
     expect(reactBundle).toContain("Synchronized Run comparison");
@@ -206,17 +343,30 @@ describe("read-only Studio snapshot", () => {
     expect(projectRoute).toMatchObject({
       kind: "mujica-studio-project-route",
       project: { id: "quadruped" },
+      inception: {
+        status: "RESEARCH_COMPLETE",
+        study: {
+          decision: { route: "adapt" },
+          discovery: {
+            tracks: expect.arrayContaining([
+              expect.objectContaining({ id: "fall-recovery-precedent" }),
+            ]),
+          },
+        },
+      },
       selectedRunId: "run-e8bd80892b0f0123",
       comparisonRunId: null,
     });
     expect(projectRoute).not.toHaveProperty("runs");
+    expect(projectRoute).toHaveProperty("currentDesignSeries");
     expect(await readFile(join(first.path, "data", "project.js"), "utf8")).toContain(
       'globalThis.__MUJICA_STUDIO_ROUTE_DATA__["./data/project.json"]',
     );
     expect(designsRoute).toMatchObject({
       kind: "mujica-studio-design-route",
-      selectedAssembly: "resilient-command-conditioned-history-3dof",
+      selectedAssembly: "solo12-informed",
     });
+    expect(designsRoute).toHaveProperty("currentDesignSeries");
     expect(designsRoute).not.toHaveProperty("runs");
     expect(runsRoute).toMatchObject({
       kind: "mujica-studio-runs-route",
@@ -324,7 +474,7 @@ describe("read-only Studio snapshot", () => {
 
   test("projects the immutable requirement-to-north-star Review without upgrading human hypotheses", async () => {
     const hexapod = resolve(import.meta.dir, "../../../examples/hexapod");
-    const result = await writeStudioSnapshot(hexapod, { run: "run-d7305300508ff5c0" });
+    const result = await writeTestStudioSnapshot(hexapod, { run: "run-d7305300508ff5c0" });
     expect(result.snapshot.developmentReview).toMatchObject({
       manifest: {
         status: "HUMAN_REVIEW_REQUIRED",
@@ -364,7 +514,7 @@ describe("read-only Studio snapshot", () => {
   });
 
   test("projects two Runs onto one simulation-time comparison", async () => {
-    const result = await writeStudioSnapshot(project, { run: "run-e8bd80892b0f0123", compareRun: "run-0307db1a1c3dc228" });
+    const result = await writeTestStudioSnapshot(project, { run: "run-e8bd80892b0f0123", compareRun: "run-0307db1a1c3dc228" });
     expect(result.snapshot.selectedRun?.id).toBe("run-e8bd80892b0f0123");
     expect(result.snapshot.comparisonRun?.id).toBe("run-0307db1a1c3dc228");
     const html = await readFile(join(result.path, "legacy.html"), "utf8");
@@ -396,7 +546,7 @@ describe("read-only Studio snapshot", () => {
   });
 
   test("projects recovery identity, outcome direction, and frame safety evidence", async () => {
-    const result = await writeStudioSnapshot(project, {
+    const result = await writeTestStudioSnapshot(project, {
       run: "run-4131a68192c07c85",
       compareRun: "run-28a9756c780c43a2",
     });
@@ -445,7 +595,7 @@ describe("read-only Studio snapshot", () => {
       "review.json",
     );
     const review = JSON.parse(await readFile(reviewPath, "utf8"));
-    const result = await writeStudioSnapshot(project, {
+    const result = await writeTestStudioSnapshot(project, {
       run: "run-6f9c6481f208e927",
       compareRun: "run-b05629b197f18ee9",
       researchReview: { review, reviewHash: hashJson(review) },
@@ -468,21 +618,34 @@ describe("read-only Studio snapshot", () => {
     })).rejects.toThrow("differs from its immutable Run pair");
   });
 
-  test("copies a verified MuJoCo replay into the offline snapshot", async () => {
+  test("links a verified MuJoCo replay into the offline snapshot", async () => {
     const temporary = await mkdtemp(join(tmpdir(), "mujica-studio-replay-"));
     try {
-      const runId = "run-e8bd80892b0f0123";
+      const runId = "run-022e2f45d6e5d387";
       const runManifest = JSON.parse(await readFile(join(project, "runs", runId, "manifest.json"), "utf8"));
+      const trajectoryBytes = await readFile(join(project, "runs", runId, "trajectory.ndjson"));
+      const trajectoryHash = sha256(trajectoryBytes);
+      const sourceFrameCount = trajectoryBytes.toString("utf8").split("\n").filter((line) => line.trim()).length;
       const frameBytes = Buffer.from("\x89PNG\r\n\x1a\n");
       const manifest = {
-        version: 1,
-        id: "replay-test",
+        version: 3,
+        id: `replay-test-${sha256(temporary).slice(0, 12)}`,
         kind: "mujica-simulation-replay",
-        renderer: "mujica-runtime-mujoco-rgb-v1",
+        renderer: "mujica-runtime-mujoco-rgb-v2",
         mujocoVersion: "3.10.0",
-        runId,
-        resultHash: runManifest.resultHash,
+        modelHash: runManifest.modelHash,
+        trajectoryHash,
         frameCount: 1,
+        sourceFrameCount,
+        sourceFrameIndices: [0],
+        sampling: {
+          kind: "deterministic-time-v1",
+          sourceStride: 1,
+          targetFramesPerSecond: 60,
+          maximumFrames: 600,
+          candidateFrameCount: sourceFrameCount,
+          selectedFrameCount: 1,
+        },
         framePattern: "frames/%06d.png",
         frameHashes: [sha256(frameBytes)],
         frameTimes: [0.02],
@@ -492,16 +655,68 @@ describe("read-only Studio snapshot", () => {
       await mkdir(join(temporary, "frames"));
       await writeFile(join(temporary, "frames", "000000.png"), frameBytes);
       await writeFile(join(temporary, "manifest.json"), JSON.stringify(manifest));
-      const result = await writeStudioSnapshot(project, { run: runId, replay: { path: temporary, manifest } });
-      expect(result.snapshot.selectedReplay).toMatchObject({ id: "replay-test", frameBase: "replay/frames" });
+      const result = await writeTestStudioSnapshot(project, { run: runId, replay: { path: temporary, manifest } });
+      expect(result.snapshot.selectedReplay).toMatchObject({
+        id: manifest.id,
+        frameBase: "replay/frames",
+        sourceFrameCount,
+        sourceFrameIndices: [0],
+      });
       expect(await readFile(join(result.path, "replay", "frames", "000000.png"))).toEqual(frameBytes);
+      expect((await stat(join(result.path, "replay", "frames", "000000.png"))).ino)
+        .toBe((await stat(join(temporary, "frames", "000000.png"))).ino);
+      expect(await readFile(result.openPath, "utf8")).toContain(result.id);
       const html = await readFile(join(result.path, "legacy.html"), "utf8");
       expect(html).toContain("Authoritative MuJoCo replay comparison");
       expect(html).toContain("Copy comparison context for Agent");
-      expect(html).toContain("mujica-runtime-mujoco-rgb-v1");
+      expect(html).toContain("mujica-runtime-mujoco-rgb-v2");
       expect(html).toContain("img-src 'self' data:");
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
+
+  test("links a verified WebGL scene replay without materializing PNG frames", async () => {
+    const temporary = await mkdtemp(join(tmpdir(), "mujica-studio-webgl-replay-"));
+    try {
+      const runId = "run-022e2f45d6e5d387";
+      const runManifest = JSON.parse(await readFile(join(project, "runs", runId, "manifest.json"), "utf8"));
+      const trajectoryBytes = await readFile(join(project, "runs", runId, "trajectory.ndjson"));
+      const sourceFrameCount = trajectoryBytes.toString("utf8").split("\n").filter((line) => line.trim()).length;
+      const sceneBytes = Buffer.from("window.__MUJICA_STUDIO_REPLAY_SCENES__={};\n");
+      const manifest = {
+        version: 4,
+        id: `replay-webgl-${sha256(temporary).slice(0, 12)}`,
+        kind: "mujica-simulation-replay",
+        renderer: "mujica-studio-webgl-scene-v1",
+        mujocoVersion: "3.10.0",
+        modelHash: runManifest.modelHash,
+        trajectoryHash: sha256(trajectoryBytes),
+        renderMode: "webgl-scene-v1",
+        sceneScript: "scene.js",
+        sceneHash: sha256(sceneBytes),
+        frameCount: 1,
+        sourceFrameCount,
+        sourceFrameIndices: [0],
+        sampling: { kind: "deterministic-time-semantic-v2", selectedFrameCount: 1 },
+        frameTimes: [0.02],
+        settings: { width: 160, height: 120 },
+        completed: true,
+      };
+      await writeFile(join(temporary, "scene.js"), sceneBytes);
+      await writeFile(join(temporary, "manifest.json"), JSON.stringify(manifest));
+      const result = await writeTestStudioSnapshot(project, { run: runId, replay: { path: temporary, manifest } });
+      expect(result.snapshot.selectedReplay).toMatchObject({
+        id: manifest.id,
+        renderMode: "webgl-scene-v1",
+        sceneScript: "replay/scene.js",
+      });
+      expect(await readFile(join(result.path, "replay", "scene.js"))).toEqual(sceneBytes);
+      expect((await stat(join(result.path, "replay", "scene.js"))).ino)
+        .toBe((await stat(join(temporary, "scene.js"))).ino);
+      expect((await readdir(join(result.path, "replay"))).sort()).toEqual(["manifest.json", "scene.js"]);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

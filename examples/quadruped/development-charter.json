@@ -1,8 +1,8 @@
 {
   "version": 1,
   "project": "quadruped",
-  "title": "Recoverable commanded quadruped mobility from simulation to governed hardware",
-  "proposition": "Develop a compact four-legged robot that can recover autonomously from bounded resting falls, follow planar velocity and yaw commands, survive bounded disturbances, and carry reproducible evidence from MuJoCo through shadow hardware commissioning.",
+  "title": "Robust continuous Solo12 mobility from simulation to governed hardware",
+  "proposition": "Develop a compact source-grounded four-legged robot that can start, accelerate into a physical running gait, survive bounded in-motion disturbances without dropping its command, resume, decelerate, stop, recover from bounded resting falls, and carry reproducible evidence from MuJoCo through shadow hardware commissioning.",
   "stakeholders": [
     "robot controls researcher",
     "ML researcher",
@@ -24,6 +24,7 @@
       "bounded sensing and actuator delay",
       "front, back, and side resting falls on level floor",
       "continuous walk-impact-recover-resume missions on level floor",
+      "measured airborne running transitions under bounded payload and friction variation",
       "no-reset missions that continue through redirection, lateral traversal, and controlled stop"
     ],
     "exclusions": [
@@ -35,14 +36,14 @@
   },
   "morphology": {
     "class": "legged",
-    "locomotion": "walking",
+    "locomotion": "hybrid",
     "limbCount": 4,
-    "notes": "Free-base quadruped with three actuated joints per leg in the current development Assembly."
+    "notes": "Free-base quadruped with three actuated joints per leg and governed walking, grounded-trot, and airborne-running contact schedules in the current development Assembly."
   },
   "northStar": {
-    "statement": "Complete one no-reset commanded mission through approach, bounded impact, autonomous recovery, resumed locomotion, redirection, lateral traversal, and controlled stop.",
-    "stage": "continuous-resilience",
-    "benchmark": "integrated-resilience-mission",
+    "statement": "Complete one no-reset Solo12 mission through controlled start, acceleration, measured airborne running, an in-motion impact, command-retaining recovery, resumed running, deceleration, and controlled stop across locked support-phase, payload, and friction variation.",
+    "stage": "robust-transfer",
+    "benchmark": "solo12-support-phase-impact-robustness",
     "requireHumanReview": true
   },
   "designConstraints": {
@@ -58,6 +59,12 @@
       "name": "Source-grounded disturbance standing",
       "question": "Can the Solo12-informed robot remain upright and regain a quiet stance across nominal, four-direction push, payload, friction, noise, and delay cases?",
       "status": "accepted",
+      "inception": {
+        "developmentEmphasis": "design-heavy",
+        "rationale": "The first source-grounded capability must establish support geometry, collision legality, actuator authority, and sensing on the compiled plant before behavior tuning.",
+        "requiredArtifacts": ["plan", "task", "scenarios", "objective", "benchmark", "design-study", "readable-controller"],
+        "switchCondition": "Switch to behavior-heavy only after static support and a bounded readable standing probe show that the fixed Assembly has safe control authority."
+      },
       "evidenceScopes": [
         {
           "assembly": "solo12-informed",
@@ -126,6 +133,12 @@
       "name": "Source-grounded readable locomotion",
       "question": "Can the Solo12-informed robot create sustained forward contact exchange with one readable bounded Controller before learning is introduced?",
       "status": "accepted",
+      "inception": {
+        "developmentEmphasis": "behavior-heavy",
+        "rationale": "Standing already qualified the source-grounded plant and its three-axis legs expose a credible bounded contact-exchange mechanism.",
+        "requiredArtifacts": ["plan", "task", "scenarios", "objective", "benchmark", "readable-controller"],
+        "switchCondition": "Return to design-reassessment if a readable gait cannot create declared four-foot contact exchange without sliding, collision, joint-limit use, or actuator saturation."
+      },
       "evidenceScopes": [
         {
           "assembly": "solo12-informed",
@@ -171,6 +184,12 @@
       "name": "Command-conditioned locomotion",
       "question": "Can the robot execute stop, forward, reverse, lateral, yaw, delay, and disturbance commands without gate violations?",
       "status": "accepted",
+      "inception": {
+        "developmentEmphasis": "behavior-heavy",
+        "rationale": "Assembly-qualified standing and readable locomotion already demonstrate support and longitudinal motion; command conditioning should first reuse those mechanisms.",
+        "requiredArtifacts": ["plan", "task", "scenarios", "objective", "benchmark", "readable-controller"],
+        "switchCondition": "Return to design-reassessment if bounded HAA/HFE/KFE trajectories cannot produce a requested direction without losing the qualified support mechanism."
+      },
       "evidenceScopes": [
         {
           "assembly": "command-conditioned-history-3dof",
@@ -203,10 +222,47 @@
       ]
     },
     {
+      "id": "upright-push-recovery",
+      "name": "Walking push recovery and resumption",
+      "question": "Can the upright Solo12 robot keep one continuous mission through walking, a cardinal 20 N push, physical stabilization, resumed walking, and controlled stop?",
+      "status": "accepted",
+      "inception": {
+        "developmentEmphasis": "behavior-heavy",
+        "rationale": "Commanded locomotion is already qualified, so the next cheapest question is whether one readable Controller can recover from bounded upright disturbances without resetting the Episode.",
+        "requiredArtifacts": ["plan", "task", "scenarios", "objective", "benchmark", "readable-controller"],
+        "switchCondition": "Return to design-heavy work if a bounded upright push repeatedly creates an unrecoverable support loss; do not treat this stage as evidence for recovery from a resting fall."
+      },
+      "evidenceScopes": [
+        {
+          "assembly": "solo12-informed",
+          "controller": "solo12-command-crawl",
+          "benchmark": "solo12-walk-push-resume"
+        }
+      ],
+      "scenarios": [
+        { "task": "solo12-walk-push-resume", "scenario": "solo12-walk-push-forward", "benchmark": "solo12-walk-push-resume", "role": "release" },
+        { "task": "solo12-walk-push-resume", "scenario": "solo12-walk-push-backward", "benchmark": "solo12-walk-push-resume", "role": "release" },
+        { "task": "solo12-walk-push-resume", "scenario": "solo12-walk-push-left", "benchmark": "solo12-walk-push-resume", "role": "release" },
+        { "task": "solo12-walk-push-resume", "scenario": "solo12-walk-push-right", "benchmark": "solo12-walk-push-resume", "role": "release" }
+      ],
+      "exitCriteria": [
+        "All four cardinal 20 N push cases complete without an Episode reset, fall, illegal collision, or mission timeout.",
+        "Each case physically meets the authored height, tilt, linear-speed, angular-speed, and stable-dwell recovery target before walking resumes.",
+        "Post-recovery walking retains bounded signed phase progress and ends in a controlled stop.",
+        "A complete Studio witness visibly agrees with the immutable Mission events and fixed-world motion evidence."
+      ]
+    },
+    {
       "id": "self-righting",
       "name": "Autonomous self-righting",
       "question": "Can the complete robot recover from front, back, left-side, and right-side resting poses into a stable stand without unsafe contacts, joint-limit use, or excess actuator authority?",
       "status": "accepted",
+      "inception": {
+        "developmentEmphasis": "design-heavy",
+        "rationale": "Static foot reach does not establish a continuous recovery force path; the exact Assembly must prove a collision-free, torque-bounded transition mechanism before Controller search or Training.",
+        "requiredArtifacts": ["plan", "task", "scenarios", "objective", "benchmark", "design-study", "readable-controller"],
+        "switchCondition": "Switch to balanced only when every frozen fall creates and retains the required support mechanism; remain in design-reassessment when any direction lacks that mechanism."
+      },
       "evidenceScopes": [
         {
           "assembly": "self-righting-rigid-3dof",
@@ -234,6 +290,12 @@
       "name": "Continuous disturbance resilience",
       "question": "Can the robot finish one no-reset mission that combines walking, bounded impact, autonomous recovery, resumed locomotion, redirection, lateral traversal, and controlled stop?",
       "status": "active",
+      "inception": {
+        "developmentEmphasis": "balanced",
+        "rationale": "The mission couples already-qualified behavior with recovery transitions whose plant and supervisor bottlenecks must be distinguished under one no-reset episode.",
+        "requiredArtifacts": ["plan", "task", "scenarios", "objective", "benchmark", "readable-controller"],
+        "switchCondition": "Move behavior-heavy only after the exact Assembly has an applicable self-righting mechanism; return design-heavy if impacts expose missing recovery contacts or unsafe force paths."
+      },
       "scenarios": [
         {
           "task": "integrated-resilience-mission",
@@ -282,15 +344,32 @@
     },
     {
       "id": "transition-quality",
-      "name": "Transitions, braking, and visible motion quality",
-      "question": "Can the robot redirect and stop cleanly without trading away yaw settling or foot-contact quality?",
+      "name": "Speed envelope, transitions, braking, and visible motion quality",
+      "question": "Can the robot start, accelerate, decelerate, redirect, and stop cleanly without trading away stability or foot-contact quality?",
       "status": "active",
+      "inception": {
+        "developmentEmphasis": "behavior-heavy",
+        "rationale": "Command motion and stopping mechanisms are already Assembly-qualified; this stage refines transient control and visible quality on the fixed plant.",
+        "requiredArtifacts": ["plan", "task", "scenarios", "objective", "benchmark", "readable-controller"],
+        "switchCondition": "Return to balanced co-design if transition quality repeatedly saturates actuator, joint, contact, or stability limits across distinct controllers."
+      },
+      "evidenceScopes": [
+        {
+          "assembly": "solo12-informed",
+          "controller": "solo12-command-crawl",
+          "benchmark": "solo12-locomotion-envelope"
+        }
+      ],
       "scenarios": [
+        { "task": "solo12-locomotion-envelope", "scenario": "nominal", "benchmark": "solo12-locomotion-envelope", "role": "release" },
+        { "task": "solo12-locomotion-envelope", "scenario": "solo12-walk-reset", "benchmark": "solo12-locomotion-envelope", "role": "release" },
+        { "task": "solo12-locomotion-envelope", "scenario": "solo12-walk-degraded", "benchmark": "solo12-locomotion-envelope", "role": "release" },
         { "task": "accelerate-stop", "scenario": "nominal", "benchmark": "command-transitions", "role": "development" },
         { "task": "yaw-redirection", "scenario": "nominal", "benchmark": "command-transitions", "role": "release" },
         { "task": "lateral-redirection", "scenario": "payload-variation", "benchmark": "command-transitions", "role": "release" }
       ],
       "exitCriteria": [
+        "One no-reset speed envelope proves material measured acceleration, deceleration, peak speed, and controlled final stopping under nominal and bounded degraded conditions.",
         "All gating transition cases pass without regression against command-tracking.",
         "A human-reviewed witness shows accepted motion without unresolved severe visual hypotheses."
       ]
@@ -299,13 +378,33 @@
       "id": "robust-transfer",
       "name": "Robustness and sim-to-real evidence",
       "question": "Does the selected robot remain feasible across held-out plant variation and governed shadow commissioning?",
-      "status": "planned",
+      "status": "active",
+      "inception": {
+        "developmentEmphasis": "balanced",
+        "rationale": "Held-out simulation and hardware evidence can expose either behavior robustness or physical-model mismatch, so neither surface is presumed dominant.",
+        "requiredArtifacts": ["plan", "task", "scenarios", "objective", "benchmark"],
+        "switchCondition": "Route to behavior-heavy for bounded policy/controller robustness gaps and to design-reassessment for repeated calibration, actuator, sensing, thermal, or structural envelope failures."
+      },
+      "evidenceScopes": [
+        {
+          "assembly": "solo12-informed",
+          "controller": "solo12-running-analytic",
+          "benchmark": "solo12-support-phase-impact-robustness"
+        }
+      ],
       "scenarios": [
+        { "task": "solo12-robust-speed-mission", "scenario": "solo12-envelope-lateral-impact", "benchmark": "solo12-support-phase-impact-robustness", "role": "release" },
+        { "task": "solo12-robust-speed-mission", "scenario": "solo12-envelope-loaded-impact", "benchmark": "solo12-support-phase-impact-robustness", "role": "release" },
+        { "task": "solo12-robust-speed-mission", "scenario": "solo12-envelope-slippery-impact", "benchmark": "solo12-support-phase-impact-robustness", "role": "release" },
         { "task": "forward-walk", "scenario": "strong-lateral-push", "benchmark": "spatial-robustness", "role": "regression" },
         { "task": "forward-walk", "scenario": "heldout-heavy-weak", "benchmark": "sim-to-real-audit", "role": "release" }
       ],
       "exitCriteria": [
+        "The no-reset robust speed mission completes launch, acceleration, in-motion impact, physical recovery, fast resumption, deceleration, and final stop in every locked simulation case.",
+        "Impact evidence spans distinct measured support phases, including the loaded-diagonal gap that previously caused a fall despite a nominally matching gait phase.",
+        "Held-out payload, friction, delay, noise, and impact direction retain material speed ordering, bounded settling, and zero recovery relapse.",
         "All gating held-out plant cases pass with immutable Policy and calibration provenance.",
+        "Simulation evidence remains explicitly insufficient for hardware qualification.",
         "Shadow hardware capture preserves safety, state ABI, and Judge identities."
       ]
     }

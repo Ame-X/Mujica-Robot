@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "id": "solo12-envelope-slippery-impact",
+  "name": "Held-out slippery loaded plant with a 14 N right impact during measured fast-trot support",
+  "friction": 0.55,
+  "payloadKg": 0.25,
+  "externalPush": {
+    "trigger": {
+      "kind": "measured-support",
+      "notBeforeSeconds": 6.24,
+      "timeoutSeconds": 0.5,
+      "minimumSupportingFeet": 2,
+      "contactForceThresholdNewton": 1,
+      "minimumTotalForceNewton": 10,
+      "minimumDwellSeconds": 0.01
+    },
+    "durationSeconds": 0.1,
+    "forceNewton": 14,
+    "directionXY": [0, -1]
+  },
+  "observationNoiseStd": 0.001,
+  "actuatorDelaySteps": 1,
+  "initialJointPositionNoiseStd": 0.01,
+  "initialJointVelocityNoiseStd": 0.03
+}

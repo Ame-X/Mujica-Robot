@@ -79,7 +79,8 @@ open hardware and simulation models that already encode years of design work.
 
 ## Findings and decisions
 
-- Six references were checked at exact upstream commits. ODRI Solo12 is the
+- Seven repository references and two self-righting primary papers were checked.
+  ODRI Solo12 is the
   strongest physical starting point because its open 12-DoF mechanics,
   actuator/electronics build evidence, calibration material, and separately
   licensed URDF/mesh repository form one traceable architecture stack.
@@ -94,6 +95,14 @@ open hardware and simulation models that already encode years of design work.
 - The selected route is `adapt`, not an immediate fork: implement a clean,
   parameterized, Solo12-informed Mujica Assembly. Copy no upstream asset until
   path-level provenance and attribution are recorded.
+- A targeted refresh found Barkour, which is the strongest inspected
+  whole-system development reference but mixes Apache-2.0 software with CC
+  BY-NC non-software materials. It raises Mujica's hardware/simulation/
+  calibration standard without becoming an unqualified fork target.
+- ANYmal recovery evidence prevents the opposite design mistake: a rigid
+  12-DoF torso is not inherently incapable of self-righting. The Solo12
+  candidate must now demonstrate leg-swing and multi-contact transition
+  authority before either RL spending or an added-waist decision.
 - The existing quadruped remains a `demo-fixture` and regression comparator. It
   is no longer the morphology north star, and RL remains paused until the new
   design passes static feasibility and human visual review.
@@ -118,3 +127,8 @@ open hardware and simulation models that already encode years of design work.
 - 2026-07-28: Follow-up made the research boundary executable in
   `mujica.json`, Core validation, project inspection, Workspace listing, and
   Development Work Order generation.
+- 2026-07-28: A real capability-triggered refresh exposed a repository-count
+  loophole. Added question-led discovery tracks, stop/unknown/refresh contracts,
+  Barkour at exact commit `e7c0f6fa5c164347b39a9a8c3ba36bab60312c9b`,
+  and primary ANYmal/self-righting evidence without importing third-party
+  assets.

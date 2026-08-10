@@ -1,0 +1,60 @@
+{
+  "version": 2,
+  "id": "solo12-disturbance-reflex",
+  "name": "Solo12 state-triggered disturbance reflex",
+  "assembly": "solo12-informed",
+  "trainer": "solo12-disturbance-reflex-ppo",
+  "priorController": "solo12-command-crawl",
+  "curriculumKind": "bounded-skills",
+  "curriculumSampling": "step-share",
+  "curriculum": [
+    {
+      "id": "lateral-impact-reflex",
+      "role": "skill",
+      "task": "solo12-disturbance-stand",
+      "scenarios": [
+        "solo12-push-left",
+        "solo12-push-right"
+      ],
+      "weight": 4
+    },
+    {
+      "id": "disturbance-generalization",
+      "role": "skill",
+      "task": "solo12-disturbance-stand",
+      "scenarios": [
+        "solo12-push-forward",
+        "solo12-push-backward",
+        "solo12-payload-push",
+        "solo12-low-friction-push",
+        "solo12-delayed-noisy-push"
+      ],
+      "weight": 1
+    }
+  ],
+  "promotionBenchmark": "solo12-disturbance-standing",
+  "totalSteps": 32768,
+  "rolloutSteps": 1024,
+  "epochs": 3,
+  "minibatchSize": 128,
+  "learningRate": 0.00015,
+  "gamma": 0.995,
+  "gaeLambda": 0.97,
+  "clipRatio": 0.15,
+  "entropyCoefficient": 0.0002,
+  "residualScale": 0.1,
+  "residualPenalty": 0.2,
+  "qualityReward": {
+    "jointAcceleration": 0.01,
+    "bodyAngularAcceleration": 0.05,
+    "actionSlew": 0.03,
+    "actuatorSaturation": 0.15,
+    "footSlip": 0.15,
+    "footImpact": 0.08
+  },
+  "missionReward": {
+    "commandProgress": 0,
+    "velocityTracking": 0,
+    "stopStability": 8
+  }
+}

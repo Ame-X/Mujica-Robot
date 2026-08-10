@@ -3,14 +3,18 @@ import { constants } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { atomicDirectory, confined, hardwareCaptureAuthorizationSchema, hardwareEvidenceSchema, hardwareTargetSchema, hashDirectory, hashJson, listHardwareCapturePlanIds, loadDriverPackage, loadHardwareCapturePlan, loadHardwareTarget, loadProject, readJson, sha256, stableJson, writeJson, type HardwareCaptureAuthorization, type HardwareCapturePlanDefinition, type HardwareTargetDefinition } from "@mujica/core";
 import { success, type Artifact } from "./contract";
-import { harnessDependencyLockHash, harnessSourceHash, invokeRuntime, runtimeSourceHash, runtimeVersion } from "./runtime";
+import { deploymentSourceHash, harnessDependencyLockHash, invokeRuntime, runtimeSourceHash, runtimeVersion } from "./runtime";
 
 async function exists(path: string): Promise<boolean> { try { await stat(path); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; } }
 const artifact = (kind: Artifact["kind"], id: string, path: string): Artifact => ({ kind, id, path, immutable: true });
 
 export async function verifyHardwareBundleIntegrity(root: string, bundle: any): Promise<void> {
   const payload = {
-    version: bundle.version, harnessSourceHash: bundle.harnessSourceHash, harnessDependencyLockHash: bundle.harnessDependencyLockHash,
+    version: bundle.version,
+    ...(Number(bundle.version) >= 3
+      ? { deploymentSourceHash: bundle.deploymentSourceHash }
+      : { harnessSourceHash: bundle.harnessSourceHash }),
+    harnessDependencyLockHash: bundle.harnessDependencyLockHash,
     ...(typeof bundle.sourceKind === "string" ? { sourceKind: bundle.sourceKind } : {}),
     ...(typeof bundle.maximumCaptureMode === "string" ? { maximumCaptureMode: bundle.maximumCaptureMode } : {}),
     target: bundle.target, revisionId: bundle.revisionId, revisionHash: bundle.revisionHash, assemblyHash: bundle.assemblyHash,
@@ -130,8 +134,12 @@ export async function verifyHardwareCaptureIntegrity(root: string): Promise<any>
     status: manifest.status,
     transcriptHash: manifest.transcriptHash,
     episodeHashes: manifest.episodeHashes,
-    runtimeSourceHash: manifest.runtimeSourceHash,
-    harnessSourceHash: manifest.harnessSourceHash,
+    ...(Number(manifest.version) >= 2
+      ? { deploymentSourceHash: manifest.deploymentSourceHash }
+      : {
+          runtimeSourceHash: manifest.runtimeSourceHash,
+          harnessSourceHash: manifest.harnessSourceHash,
+        }),
     ...commissioningIdentity,
   };
   if (hashJson(identity) !== manifest.captureHash || manifest.id !== `capture-${manifest.captureHash.slice(0, 16)}`) throw new Error("Hardware Capture manifest identity is invalid");
@@ -193,7 +201,7 @@ export async function hardwareExportCommand(projectDir: string, targetId: string
   } else if (sourceKind === "policy-revision") {
     throw new Error("Policy Revision Hardware Target requires a Policy Controller");
   }
-  const controllerHash = await hashDirectory(controllerRoot); const [harnessHash, dependencyHash] = await Promise.all([harnessSourceHash(), harnessDependencyLockHash()]);
+  const controllerHash = await hashDirectory(controllerRoot); const [deploymentHash, dependencyHash] = await Promise.all([deploymentSourceHash(), harnessDependencyLockHash()]);
   const modelPath = join(compiledRoot, "model.xml");
   const modelXmlHash = sha256(await readFile(modelPath));
   const describedState = await invokeRuntime("describe-state", {
@@ -207,7 +215,7 @@ export async function hardwareExportCommand(projectDir: string, targetId: string
   if (!stateContract || stateContractHash !== hashJson(stateContract) || stateContract.modelHash !== modelXmlHash || stateContract.assemblyHash !== revision.assemblyHash) {
     throw new Error("Python Runtime returned an invalid Hardware State ABI");
   }
-  const payload = { version: 2, harnessSourceHash: harnessHash, harnessDependencyLockHash: dependencyHash, sourceKind, maximumCaptureMode, target, revisionId: revision.id, revisionHash: await hashDirectory(revisionRoot), assemblyHash: revision.assemblyHash, modelXmlHash, controllerHash, ...(policyHash ? { policyHash } : {}), ...(driverPackage ? { driverPackage, driverPackageHash, driverExecutableHash } : {}), observationContractHash, actionContractHash, stateContractHash, protocol: target.protocol };
+  const payload = { version: 3, deploymentSourceHash: deploymentHash, harnessDependencyLockHash: dependencyHash, sourceKind, maximumCaptureMode, target, revisionId: revision.id, revisionHash: await hashDirectory(revisionRoot), assemblyHash: revision.assemblyHash, modelXmlHash, controllerHash, ...(policyHash ? { policyHash } : {}), ...(driverPackage ? { driverPackage, driverPackageHash, driverExecutableHash } : {}), observationContractHash, actionContractHash, stateContractHash, protocol: target.protocol };
   const bundleHash = hashJson(payload); const id = `hardware-${bundleHash.slice(0, 16)}`; const root = join(project.rootDir, "hardware-bundles", id);
   if (!(await exists(join(root, "manifest.json")))) await atomicDirectory(root, async (directory) => {
     await cp(revisionRoot, join(directory, "revision"), { recursive: true }); await cp(controllerRoot, join(directory, "controller"), { recursive: true });
@@ -304,8 +312,8 @@ export async function hardwareCaptureCommand(projectDir: string, planId: string,
   const project = await loadProject(projectDir); const plan = await loadHardwareCapturePlan(project.rootDir, planId); const planHash = hashJson(plan);
   const bundleRoot = confined(project.rootDir, `hardware-bundles/${plan.bundle}`); const bundle = JSON.parse(await readFile(join(bundleRoot, "manifest.json"), "utf8"));
   await verifyHardwareBundleIntegrity(bundleRoot, bundle); assertCaptureModeAllowed(bundle, plan);
-  const [currentHarnessHash, currentDependencyHash] = await Promise.all([harnessSourceHash(), harnessDependencyLockHash()]);
-  if (currentHarnessHash !== bundle.harnessSourceHash) throw new Error("Current Mujica Harness source differs from the authorized Hardware Bundle; export a new Bundle");
+  const [currentDeploymentHash, currentDependencyHash] = await Promise.all([deploymentSourceHash(), harnessDependencyLockHash()]);
+  if (currentDeploymentHash !== bundle.deploymentSourceHash) throw new Error("Current Mujica deployment source differs from the authorized Hardware Bundle; export a new Bundle");
   if (currentDependencyHash !== bundle.harnessDependencyLockHash) throw new Error("Current Mujica Harness dependency lock differs from the authorized Hardware Bundle; export a new Bundle");
   if (bundle.target.id !== plan.target) throw new Error(`Capture Plan '${plan.id}' target differs from Hardware Bundle '${bundle.id}'`);
   let executable: string;
@@ -343,7 +351,7 @@ export async function hardwareCaptureCommand(projectDir: string, planId: string,
   const result = await invokeRuntime("hardware-capture", {
     runtimeVersion,
     runtimeSourceHash: await runtimeSourceHash(),
-    harnessSourceHash: currentHarnessHash,
+    deploymentSourceHash: currentDeploymentHash,
     projectDir: project.rootDir,
     bundleRoot,
     bundle,

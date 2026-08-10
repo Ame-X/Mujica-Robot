@@ -1,7 +1,7 @@
 {
   "version": 1,
   "target": "spatial-dry-run",
-  "bundleHash": "88bc821d0f5f137ad2f35d029de1b7bf09a5413ff617ca57509204db369c6f4e",
+  "bundleHash": "afebf03e7eb8fa3f425fcf99768a7cc8218ea7bf10210fcfce309c49af2a546d",
   "environment": "dry-run",
   "device": {
     "vendor": "Mujica",
@@ -13,10 +13,10 @@
   "stateContractHash": "9b2d89089ceb3c78e395acc3cde7d1550d151c19bed16a093c7aa9cca98d641c",
   "driverHash": "a09034a290b136ea823a2c0dde6b6f71db6320ed49164c0055fc459783b4dbd4",
   "driverPackageHash": "d15cfd4adf98ce7f81b769b0e93b0b3f28dd5a2a542b7a41ec9253638cc4849c",
-  "startedAt": "2026-07-28T03:36:32.480611Z",
-  "endedAt": "2026-07-28T03:36:32.484157Z",
+  "startedAt": "2026-07-28T16:17:28.411244Z",
+  "endedAt": "2026-07-28T16:17:28.414676Z",
   "samples": 250,
-  "maximumObservedLatencyMs": 0.097625,
+  "maximumObservedLatencyMs": 0.019708,
   "maximumObservedStateAgeMs": 0.0,
   "missedDeadlines": 0,
   "maximumConsecutiveMissesObserved": 0,

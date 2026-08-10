@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 
 import mujoco
@@ -13,16 +16,16 @@ import torch
 
 from mujica_runtime.calibration import OneStepEstimator, _fit
 from mujica_runtime.collisions import within_kinematic_edges
-from mujica_runtime.controllers import POLICY_WARMUP_PASSES, advance_program_residual_gate_scale, create_policy_network, load_policy_controller, load_program_controller, program_residual_gate_scale, program_residual_scale_vector, transform_policy_action
+from mujica_runtime.controllers import POLICY_WARMUP_PASSES, advance_program_residual_gate_scale, apply_program_parameter_residual, compiled_mujoco_runtime_context, create_policy_network, load_policy_controller, load_program_controller, load_python_module, policy_observation_vector, program_policy_feature_contract, program_residual_action_size, program_residual_gate_scale, program_residual_scale_vector, transform_policy_action, zero_policy_actor_output
 from mujica_runtime.design_analysis import DESIGN_ANALYZER_ID, analyze_design
 from mujica_runtime.design_preview import DESIGN_PREVIEW_RENDERER_ID, render_design_preview
-from mujica_runtime.environment import RecoveryRelapseTracker, RobotEnvironment, active_mission_phase, compile_motion_command_schedule
+from mujica_runtime.environment import RecoveryRelapseTracker, RobotEnvironment, active_mission_phase, compile_motion_command_schedule, resolved_transient_measurement
 from mujica_runtime.hardware_capture import _command_lease_expiration, _device_health, _device_health_assessment, _device_health_reasons, _driver_deadline_rejection, _state_age_reason, _state_safety_reasons, _stopped_acknowledged
 from mujica_runtime.io import hash_directory, hash_file, hash_json
-from mujica_runtime.replay import RENDERER_ID, render_replay
-from mujica_runtime.simulation import active_mission_phase, episode_survival_rate, mission_phase_metrics, motion_metrics, motion_quality_metrics, quaternion_body_tilt, quaternion_pitch, read_controller_telemetry, recovery_relapse_events, score_metrics, simulate, transition_response_metrics
+from mujica_runtime.replay import RENDERER_ID, render_replay, select_replay_rows
+from mujica_runtime.simulation import active_mission_phase, command_phase_metrics, controller_performance_summary, episode_survival_rate, mission_phase_metrics, motion_metrics, motion_quality_metrics, quaternion_body_tilt, quaternion_pitch, quaternion_yaw, read_controller_telemetry, recovery_relapse_events, score_metrics, simulate, transition_response_metrics
 from mujica_runtime.state_abi import STATE_ABI_KIND, describe_state
-from mujica_runtime.training import PPOTrainer, assert_domain_profile_plant_compatible, authored_lateral_impact, compile_bilateral_symmetry, deterministic_checkpoint_rank, diagonal_gaussian_reverse_kl, effective_action_transform, masked_mean, mission_outcome_sample, mission_prefix_end_seconds, mission_progression_episode_limit, mission_reward_bonus, normalize_masked_advantages, quality_reward_penalty, record_mission_outcome_step, recovery_reward_bonus, sample_domain_profile, select_curriculum_index, select_progression_index, summarize_domain_samples, summarize_intervention_timing, summarize_lateral_impact_pairs, summarize_mission_outcomes
+from mujica_runtime.training import PPOTrainer, RunningNormalizer, apply_program_residual_training_action, assert_domain_profile_plant_compatible, assert_program_residual_authority, assert_step_share_curriculum_exposure, authored_lateral_impact, compile_bilateral_symmetry, deterministic_checkpoint_rank, deterministic_curriculum_checkpoint_rank, diagonal_gaussian_reverse_kl, effective_action_transform, emit_training_progress, finalize_curriculum_validation_sample, masked_mean, mission_outcome_sample, mission_prefix_end_seconds, mission_progression_episode_limit, mission_reward_bonus, normalize_masked_advantages, program_safe_curriculum_improvement, quality_reward_penalty, record_curriculum_validation_step, record_mission_outcome_step, recovery_reward_bonus, sample_domain_profile, select_curriculum_index, select_progression_index, summarize_domain_samples, summarize_intervention_timing, summarize_lateral_impact_pairs, summarize_mission_outcomes, warmup_program_prior_to_mission_phase
 from mujica_runtime.twin_audit import AUDITOR_ID, audit_twin
 
 
@@ -52,6 +55,1047 @@ def compiled_assembly(assembly_id: str, project: Path = PROJECT) -> tuple[Path, 
 
 
 class RuntimeContractTest(unittest.TestCase):
+    def test_geometry_distance_observation_exposes_signed_self_collision_margin(self):
+        model, compiled = compiled_assembly("solo12-informed")
+        task = json.loads(
+            (
+                PROJECT
+                / "tasks"
+                / "solo12-forward-walk.task.json"
+            ).read_text()
+        )
+        scenario = json.loads(
+            (PROJECT / "scenarios" / "nominal.scenario.json").read_text()
+        )
+        environment = RobotEnvironment(
+            model, compiled, task, scenario, 7312
+        )
+        observation = environment.reset()
+        margins = observation["self-collision-margin"]
+        self.assertEqual(margins.shape, (4,))
+        self.assertTrue(np.all(np.isfinite(margins)))
+        self.assertTrue(np.all(margins > 0.0))
+
+        environment.data.qpos[7:] = np.asarray([
+            1.1234036169, 1.4437399332, -1.5391612882,
+            -1.7480705150, 2.7365748552, 1.6796535929,
+            -1.4064009774, -1.7800061052, 1.9380527067,
+            0.5493653266, -1.9039009550, -0.4399425057,
+        ])
+        mujoco.mj_forward(environment.model, environment.data)
+        collision_margins = (
+            environment.exact_geometry_distance_observation(
+                "self-collision-margin"
+            )
+        )
+        self.assertIsNotNone(collision_margins)
+        self.assertLess(float(collision_margins[1]), 0.0)
+
+    def test_minimum_jerk_motion_profile_is_bounded_continuous_and_exact(self):
+        module = load_python_module(
+            (
+                PROJECT
+                / "controllers"
+                / "solo12-command-crawl"
+                / "motion_profile.py"
+            ),
+            "mujica_test_minimum_jerk_motion_profile",
+        )
+        profile = module.MinimumJerkVelocityProfile(3, 0.08)
+        acceleration_limit = np.asarray([0.3, 0.15, 0.625])
+        jerk_limit = np.asarray([1.5, 0.75, 3.125])
+        target = np.asarray([0.28, -0.08, 0.3])
+        profile.plan(
+            target,
+            0.0,
+            acceleration_limit,
+            jerk_limit,
+        )
+        duration = profile.duration_seconds
+        sample_times = np.linspace(0.0, duration, 2001)
+        values = []
+        accelerations = []
+        jerks = []
+        for time_seconds in sample_times:
+            values.append(profile.sample(float(time_seconds)))
+            accelerations.append(profile.acceleration.copy())
+            jerks.append(profile.jerk.copy())
+        values = np.asarray(values)
+        accelerations = np.asarray(accelerations)
+        jerks = np.asarray(jerks)
+        np.testing.assert_allclose(values[0], np.zeros(3), atol=1e-12)
+        np.testing.assert_allclose(values[-1], target, atol=1e-12)
+        np.testing.assert_allclose(accelerations[[0, -1]], 0.0, atol=1e-10)
+        np.testing.assert_allclose(jerks[[0, -1]], 0.0, atol=1e-9)
+        self.assertTrue(
+            np.all(
+                np.max(np.abs(accelerations), axis=0)
+                <= acceleration_limit + 1e-8
+            )
+        )
+        self.assertTrue(
+            np.all(
+                np.max(np.abs(jerks), axis=0)
+                <= jerk_limit + 1e-8
+            )
+        )
+
+        profile.plan(
+            np.zeros(3),
+            duration,
+            acceleration_limit,
+            jerk_limit,
+        )
+        np.testing.assert_allclose(profile.value, target, atol=1e-12)
+        braking_duration = profile.duration_seconds
+        before_end = profile.sample(
+            duration + braking_duration - 1e-6
+        )
+        at_end = profile.sample(duration + braking_duration)
+        self.assertLess(float(np.linalg.norm(before_end)), 1e-5)
+        np.testing.assert_allclose(at_end, np.zeros(3), atol=1e-12)
+        np.testing.assert_allclose(profile.acceleration, 0.0, atol=1e-12)
+        np.testing.assert_allclose(profile.jerk, 0.0, atol=1e-12)
+
+    def test_controller_reference_separates_task_intent_from_reward_target(self):
+        model, compiled = compiled_assembly("command-conditioned-history-3dof")
+        task = json.loads(
+            (PROJECT / "tasks" / "forward-walk.task.json").read_text()
+        )
+        scenario = json.loads(
+            (PROJECT / "scenarios" / "nominal.scenario.json").read_text()
+        )
+        environment = RobotEnvironment(model, compiled, task, scenario, 7)
+        environment.reset()
+        reference = np.asarray([0.05, 0.0, 0.0])
+        result = environment.step(
+            np.zeros(environment.model.nu),
+            motion_reference=reference,
+        )
+        np.testing.assert_allclose(
+            result.info["motionCommand"],
+            [0.25, 0.0, 0.0],
+        )
+        np.testing.assert_allclose(
+            result.info["motionReference"],
+            reference,
+        )
+        self.assertAlmostEqual(
+            result.info["planarVelocityError"],
+            float(
+                np.linalg.norm(
+                    result.info["measuredMotion"][:2] - reference[:2]
+                )
+            ),
+        )
+
+    def test_checkpoint_transition_evidence_uses_judge_terminal_window(self):
+        task = {
+            "version": 8,
+            "id": "windowed-mission",
+            "durationSeconds": 4.0,
+            "controlHz": 4,
+            "missionPhases": [
+                {
+                    "id": "start",
+                    "intent": "operate",
+                    "requiredCapabilities": [],
+                },
+                {
+                    "id": "decelerate",
+                    "intent": "operate",
+                    "requiredCapabilities": ["deceleration"],
+                },
+                {
+                    "id": "impact",
+                    "intent": "disturbance",
+                    "requiredCapabilities": [],
+                },
+                {
+                    "id": "stop",
+                    "intent": "stop",
+                    "requiredCapabilities": ["controlled-stop"],
+                },
+            ],
+        }
+        objective = {
+            "transientMeasurement": {
+                "planarToleranceMps": 0.05,
+                "yawRateToleranceRadPerSec": 0.1,
+                "averagingSeconds": 0.75,
+                "holdSeconds": 0.25,
+            },
+        }
+        measurement = resolved_transient_measurement(task, objective)
+        self.assertEqual(measurement["averagingSteps"], 3)
+        self.assertEqual(measurement["holdSteps"], 1)
+        sample = mission_outcome_sample(
+            episode=1,
+            curriculum_index=0,
+            entry={
+                "id": "mission",
+                "role": "mission",
+                "task": task,
+            },
+            scenario={
+                "id": "nominal",
+                "friction": 1.0,
+                "payloadKg": 0.0,
+                "observationNoiseStd": 0.0,
+                "actuatorDelaySteps": 0,
+            },
+            environment_seed=1,
+            domain_seed=2,
+            domain_profile=None,
+            domain_profile_hash=None,
+            domain_sample={},
+            global_step_start=None,
+            transition_objective=objective,
+        )
+
+        def record(
+            phase: str,
+            intent: str,
+            target_speed: float,
+            measured_speed: float,
+            transition: dict | None = None,
+        ) -> None:
+            record_curriculum_validation_step(
+                sample,
+                {
+                    "motionCommand": np.asarray(
+                        [target_speed, 0.0, 0.0]
+                    ),
+                    "measuredMotion": np.asarray(
+                        [measured_speed, 0.0, 0.0]
+                    ),
+                    "stepDisplacementXY": np.zeros(2),
+                    "healthy": True,
+                    "velocityError": abs(measured_speed - target_speed),
+                    "commandedProgressDeltaM": 0.0,
+                    "lateralDisplacement": 0.0,
+                    "missionPhase": phase,
+                    "missionIntent": intent,
+                    "missionTransition": transition,
+                    "allFeetAirborne": False,
+                    "motionQuality": {},
+                },
+                body_tilt_rad=0.0,
+                control_dt=0.25,
+                terminated=False,
+            )
+
+        record(
+            "start",
+            "operate",
+            0.0,
+            0.0,
+            {"from": "start", "to": "decelerate"},
+        )
+        record("decelerate", "operate", 0.18, 0.18)
+        record("decelerate", "operate", 0.18, 0.18)
+        record(
+            "decelerate",
+            "operate",
+            0.18,
+            0.30,
+            {"from": "decelerate", "to": "impact"},
+        )
+        record("impact", "disturbance", 0.28, 2.0)
+        record("impact", "disturbance", 0.28, 2.0)
+        record(
+            "impact",
+            "disturbance",
+            0.28,
+            2.0,
+            {"from": "impact", "to": "stop"},
+        )
+        record("stop", "stop", 0.0, 0.0)
+        record("stop", "stop", 0.0, 0.0)
+        record(
+            "stop",
+            "stop",
+            0.0,
+            0.0,
+            {"from": "stop", "to": None},
+        )
+        validation = sample["curriculumValidation"]
+        self.assertEqual(validation["transitionCount"], 3)
+        self.assertEqual(validation["enforcedTransitionCount"], 2)
+        self.assertAlmostEqual(
+            validation[
+                "maximumDecelerationTerminalPlanarTrackingError"
+            ],
+            0.04,
+        )
+        self.assertAlmostEqual(
+            validation[
+                "maximumTransitionTerminalPlanarTrackingError"
+            ],
+            0.04,
+        )
+        finalize_curriculum_validation_sample(sample)
+        self.assertNotIn(
+            "_transitionWindow",
+            sample["curriculumValidation"],
+        )
+
+    def test_training_progress_is_machine_readable_and_stderr_only(self):
+        stream = StringIO()
+        with redirect_stderr(stream):
+            emit_training_progress({
+                "event": "rollout-complete",
+                "steps": 256,
+                "totalSteps": 1024,
+            })
+        event = json.loads(stream.getvalue())
+        self.assertEqual(event["kind"], "mujica.progress")
+        self.assertEqual(event["operation"], "train")
+        self.assertEqual(event["event"], "rollout-complete")
+        self.assertEqual(event["steps"], 256)
+        self.assertEqual(event["totalSteps"], 1024)
+
+    def test_replay_display_sampling_is_bounded_deterministic_and_source_mapped(self):
+        settings = {
+            "stride": 1,
+            "displaySampling": {
+                "kind": "deterministic-time-semantic-v2",
+                "targetFramesPerSecond": 60,
+                "maximumFrames": 600,
+                "footContactThresholdNewton": 1,
+            },
+        }
+        short_rows = [{"time": index / 1_000} for index in range(3_000)]
+        selected, indices, sampling = select_replay_rows(short_rows, settings)
+        repeated = select_replay_rows(short_rows, settings)
+        self.assertEqual(len(selected), 181)
+        self.assertEqual(indices, repeated[1])
+        self.assertEqual(indices[0], 0)
+        self.assertEqual(indices[-1], 2_999)
+        self.assertTrue(all(left < right for left, right in zip(indices, indices[1:])))
+        self.assertEqual(sampling["selectedFrameCount"], 181)
+        self.assertEqual(sampling["candidateFrameCount"], 3_000)
+
+        long_rows = [
+            {
+                "time": index / 1_000,
+                "footContactForce": (
+                    [0.0, 0.0, 0.0, 0.0]
+                    if 5_491 <= index <= 5_508
+                    else [2.0, 2.0, 2.0, 2.0]
+                ),
+                "healthy": index != 7_777,
+            }
+            for index in range(20_000)
+        ]
+        _, long_indices, long_sampling = select_replay_rows(long_rows, settings)
+        repeated_long = select_replay_rows(long_rows, settings)
+        self.assertEqual(len(long_indices), 600)
+        self.assertEqual(long_indices, repeated_long[1])
+        self.assertEqual(long_indices[0], 0)
+        self.assertEqual(long_indices[-1], 19_999)
+        self.assertTrue(any(5_491 <= index <= 5_508 for index in long_indices))
+        self.assertIn(7_777, long_indices)
+        self.assertEqual(long_sampling["maximumFrames"], 600)
+        self.assertEqual(
+            long_sampling["kind"],
+            "deterministic-time-semantic-v2",
+        )
+        self.assertGreater(
+            long_sampling["semanticSelectedFrameCount"],
+            2,
+        )
+        self.assertEqual(long_sampling["semanticDroppedFrameCount"], 0)
+
+        capture_rows = [{"time": index / 50} for index in range(11)]
+        _, capture_indices, _ = select_replay_rows(capture_rows, settings)
+        self.assertEqual(capture_indices, list(range(11)))
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "semantic witnesses exceed",
+        ):
+            select_replay_rows(
+                [
+                    {"time": 0.000, "healthy": True},
+                    {"time": 0.001, "healthy": False},
+                    {"time": 0.002, "healthy": True},
+                    {"time": 0.003, "healthy": True},
+                ],
+                {
+                    **settings,
+                    "displaySampling": {
+                        **settings["displaySampling"],
+                        "maximumFrames": 2,
+                    },
+                },
+            )
+
+    def test_controller_timing_is_host_diagnostic_without_judge_authority(self):
+        summary = controller_performance_summary(
+            [500_000, 1_000_000, 2_000_000],
+            1000.0,
+        )
+        self.assertEqual(summary["sampleCount"], 3)
+        self.assertEqual(summary["controlPeriodMs"], 1.0)
+        self.assertEqual(summary["deadlineMissCount"], 1)
+        self.assertAlmostEqual(summary["deadlineMissFraction"], 1.0 / 3.0)
+        self.assertFalse(
+            summary["authorityBoundary"]["includedInResultHash"]
+        )
+        self.assertFalse(summary["authorityBoundary"]["judgeAuthority"])
+        self.assertFalse(
+            summary["authorityBoundary"]["hardwareDeadlineEvidence"]
+        )
+
+    def test_program_residual_training_fails_when_actor_never_gets_authority(self):
+        with self.assertRaisesRegex(
+            RuntimeError, "zero actor-authority steps"
+        ):
+            assert_program_residual_authority(
+                {
+                    "kind": "program-controller-residual",
+                    "residualGate": {
+                        "kind": "prior-telemetry-mode",
+                        "allowedModes": ["locomotion"],
+                    },
+                },
+                completed_steps=32768,
+                active_policy_steps=0,
+            )
+        assert_program_residual_authority(
+            {"kind": "program-controller-residual"},
+            completed_steps=32768,
+            active_policy_steps=1,
+        )
+
+    def test_step_share_curriculum_fails_when_a_declared_entry_is_unsampled(self):
+        curriculum = [
+            {"id": "atomic", "role": "skill", "weight": 1.0},
+            {"id": "mission", "role": "mission", "weight": 1.0},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "unsampled entries: atomic"):
+            assert_step_share_curriculum_exposure(
+                "step-share",
+                curriculum,
+                np.asarray([0, 16384]),
+            )
+        assert_step_share_curriculum_exposure(
+            "step-share",
+            curriculum,
+            np.asarray([1, 16383]),
+        )
+        assert_step_share_curriculum_exposure(
+            "step-share",
+            [
+                {"id": "atomic", "role": "skill", "weight": 1.0},
+                {
+                    "id": "checkpoint-only-mission",
+                    "role": "mission",
+                    "weight": 0.0,
+                },
+            ],
+            np.asarray([16384, 0]),
+        )
+
+    def test_curriculum_checkpoint_requires_material_efficient_motion(self):
+        quality = {
+            "jointAccelerationMeanAbsRadPerSec2": 10.0,
+            "bodyAngularAccelerationMeanAbsRadPerSec2": 2.0,
+            "jointJerkMeanAbsRadPerSec3": 7000.0,
+            "bodyAngularJerkMeanAbsRadPerSec3": 1000.0,
+            "actionSlewMeanAbsPerSec": 3.0,
+            "actuatorSaturationRate": 0.0,
+            "footSlipMeanMps": 0.01,
+            "footContactImpactMeanNPerSec": 20.0,
+        }
+
+        def episode(
+            curriculum: str,
+            progress: float,
+            efficiency: float,
+            *,
+            cross_track: float = 0.01,
+            quality_scale: float = 1.0,
+        ) -> dict:
+            return {
+                "curriculum": curriculum,
+                "scenario": "nominal",
+                "curriculumValidation": {
+                    "fell": False,
+                    "survivalRate": 1.0,
+                    "planarProgressRatio": progress,
+                    "yawProgressRatio": None,
+                    "taskProgressRatio": progress,
+                    "directedPathEfficiency": efficiency,
+                    "maximumCrossTrackM": cross_track,
+                    "meanVelocityError": 0.1,
+                    "maximumBodyTiltRad": 0.1,
+                    "meanBodyTiltRad": 0.05,
+                    "stopRootPathM": 0.0,
+                    "stopAbsoluteYawMotionRad": 0.0,
+                    "qualityMeans": {
+                        key: value * quality_scale
+                        for key, value in quality.items()
+                    },
+                },
+            }
+
+        baseline = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode("forward", 0.10, 0.30),
+                episode("tour", 0.08, 0.25),
+            ],
+        })
+        improved = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode("forward", 0.14, 0.34, quality_scale=1.1),
+                episode("tour", 0.11, 0.28, quality_scale=1.1),
+            ],
+        })
+        wasteful = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode("forward", 0.16, 0.20, cross_track=0.03),
+                episode("tour", 0.12, 0.18, cross_track=0.03),
+            ],
+        })
+        self.assertGreater(
+            tuple(improved["comparisonKey"]),
+            tuple(baseline["comparisonKey"]),
+        )
+        self.assertTrue(
+            program_safe_curriculum_improvement(
+                improved, baseline
+            )["eligible"]
+        )
+        rejected = program_safe_curriculum_improvement(wasteful, baseline)
+        self.assertFalse(rejected["eligible"])
+        self.assertFalse(
+            rejected["nonRegression"]["minimumDirectedPathEfficiency"]
+        )
+        self.assertFalse(
+            rejected["nonRegression"][
+                "maximumCommandedPlanarCrossTrackM"
+            ]
+        )
+
+    def test_curriculum_checkpoint_can_promote_material_clearance_gain(self):
+        quality = {
+            "jointAccelerationMeanAbsRadPerSec2": 10.0,
+            "bodyAngularAccelerationMeanAbsRadPerSec2": 2.0,
+            "jointJerkMeanAbsRadPerSec3": 7000.0,
+            "bodyAngularJerkMeanAbsRadPerSec3": 1000.0,
+            "actionSlewMeanAbsPerSec": 3.0,
+            "actuatorSaturationRate": 0.0,
+            "footSlipMeanMps": 0.01,
+            "footContactImpactMeanNPerSec": 20.0,
+        }
+
+        def episode(margin: float) -> dict:
+            return {
+                "curriculum": "impact",
+                "scenario": "loaded",
+                "curriculumValidation": {
+                    "fell": False,
+                    "survivalRate": 1.0,
+                    "selfCollisionMarginEvidenceAvailable": True,
+                    "minimumSelfCollisionMarginM": margin,
+                    "planarProgressRatio": 0.8,
+                    "yawProgressRatio": None,
+                    "taskProgressRatio": 0.8,
+                    "directedPathEfficiency": 0.9,
+                    "maximumCrossTrackM": 0.01,
+                    "meanVelocityError": 0.1,
+                    "maximumBodyTiltRad": 0.1,
+                    "meanBodyTiltRad": 0.05,
+                    "stopRootPathM": 0.0,
+                    "stopAbsoluteYawMotionRad": 0.0,
+                    "qualityMeans": quality,
+                },
+            }
+
+        baseline = deterministic_curriculum_checkpoint_rank({
+            "episodes": [episode(-0.010)],
+        })
+        improved = deterministic_curriculum_checkpoint_rank({
+            "episodes": [episode(-0.008)],
+        })
+        decision = program_safe_curriculum_improvement(
+            improved, baseline
+        )
+        self.assertGreater(
+            tuple(improved["comparisonKey"]),
+            tuple(baseline["comparisonKey"]),
+        )
+        self.assertTrue(decision["eligible"])
+        self.assertTrue(
+            decision["materialImprovement"][
+                "minimumSelfCollisionMarginM"
+            ]
+        )
+
+    def test_curriculum_checkpoint_ranks_authored_physical_running_before_progress(self):
+        quality = {
+            "jointAccelerationMeanAbsRadPerSec2": 10.0,
+            "bodyAngularAccelerationMeanAbsRadPerSec2": 2.0,
+            "actionSlewMeanAbsPerSec": 3.0,
+            "actuatorSaturationRate": 0.0,
+            "footSlipMeanMps": 0.01,
+            "footContactImpactMeanNPerSec": 20.0,
+        }
+
+        def episode(
+            *,
+            progress: float,
+            minimum_flight_seconds: float,
+        ) -> dict:
+            return {
+                "curriculum": "robust-speed-mission",
+                "scenario": "lateral-impact",
+                "curriculumValidation": {
+                    "fell": False,
+                    "survivalRate": 1.0,
+                    "planarProgressRatio": progress,
+                    "yawProgressRatio": None,
+                    "taskProgressRatio": progress,
+                    "directedPathEfficiency": 0.9,
+                    "maximumCrossTrackM": 0.01,
+                    "meanVelocityError": 0.1,
+                    "maximumBodyTiltRad": 0.1,
+                    "meanBodyTiltRad": 0.05,
+                    "stopRootPathM": 0.01,
+                    "stopAbsoluteYawMotionRad": 0.01,
+                    "physicalRunningPhaseCount": 2,
+                    "physicalRunningEvidenceAvailable": True,
+                    "physicalRunningAirbornePhaseCount": 2,
+                    "minimumPhysicalRunningMaximumAirborneDurationSeconds": (
+                        minimum_flight_seconds
+                    ),
+                    "qualityMeans": quality,
+                },
+            }
+
+        baseline = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode(progress=0.88, minimum_flight_seconds=0.014),
+            ],
+        })
+        progress_only = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode(progress=0.92, minimum_flight_seconds=0.007),
+            ],
+        })
+        running_improved = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode(progress=0.88, minimum_flight_seconds=0.016),
+            ],
+        })
+        self.assertLess(
+            tuple(progress_only["comparisonKey"]),
+            tuple(baseline["comparisonKey"]),
+        )
+        self.assertFalse(
+            program_safe_curriculum_improvement(
+                progress_only, baseline
+            )["eligible"]
+        )
+        decision = program_safe_curriculum_improvement(
+            running_improved, baseline
+        )
+        self.assertTrue(decision["eligible"])
+        self.assertTrue(
+            decision["materialImprovement"][
+                "minimumPhysicalRunningMaximumAirborneDurationSeconds"
+            ]
+        )
+
+    def test_curriculum_checkpoint_can_select_better_deceleration_without_losing_flight(self):
+        quality = {
+            "jointAccelerationMeanAbsRadPerSec2": 10.0,
+            "bodyAngularAccelerationMeanAbsRadPerSec2": 2.0,
+            "actionSlewMeanAbsPerSec": 3.0,
+            "actuatorSaturationRate": 0.0,
+            "footSlipMeanMps": 0.01,
+            "footContactImpactMeanNPerSec": 20.0,
+        }
+
+        def episode(
+            deceleration_error: float,
+            *,
+            maximum_tilt: float = 0.1,
+            joint_jerk: float = 7000.0,
+        ) -> dict:
+            return {
+                "curriculum": "robust-speed-mission",
+                "scenario": "lateral-impact",
+                "curriculumValidation": {
+                    "fell": False,
+                    "survivalRate": 1.0,
+                    "planarProgressRatio": 0.9,
+                    "yawProgressRatio": None,
+                    "taskProgressRatio": 0.9,
+                    "directedPathEfficiency": 0.9,
+                    "maximumCrossTrackM": 0.01,
+                    "meanVelocityError": 0.1,
+                    "maximumTransitionTerminalPlanarTrackingError": (
+                        deceleration_error
+                    ),
+                    "maximumTransitionTerminalYawRateTrackingError": 0.01,
+                    "maximumDecelerationTerminalPlanarTrackingError": (
+                        deceleration_error
+                    ),
+                    "maximumBodyTiltRad": maximum_tilt,
+                    "meanBodyTiltRad": 0.05,
+                    "stopRootPathM": 0.01,
+                    "stopAbsoluteYawMotionRad": 0.01,
+                    "physicalRunningPhaseCount": 2,
+                    "physicalRunningEvidenceAvailable": True,
+                    "physicalRunningAirbornePhaseCount": 2,
+                    "minimumPhysicalRunningMaximumAirborneDurationSeconds": (
+                        0.019
+                    ),
+                    "qualityMeans": {
+                        **quality,
+                        "jointJerkMeanAbsRadPerSec3": joint_jerk,
+                    },
+                },
+            }
+
+        baseline = deterministic_curriculum_checkpoint_rank({
+            "episodes": [episode(0.053)],
+        })
+        improved = deterministic_curriculum_checkpoint_rank({
+            "episodes": [episode(0.049)],
+        })
+        self.assertGreater(
+            tuple(improved["comparisonKey"]),
+            tuple(baseline["comparisonKey"]),
+        )
+        decision = program_safe_curriculum_improvement(
+            improved,
+            baseline,
+        )
+        self.assertTrue(decision["eligible"])
+        self.assertTrue(
+            decision["materialImprovement"][
+                "maximumDecelerationTerminalPlanarTrackingError"
+            ]
+        )
+        bounded_tilt = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode(0.049, maximum_tilt=0.15),
+            ],
+        })
+        self.assertFalse(
+            program_safe_curriculum_improvement(
+                bounded_tilt,
+                baseline,
+            )["eligible"]
+        )
+        gate_aware = program_safe_curriculum_improvement(
+            bounded_tilt,
+            baseline,
+            {
+                "gates": {
+                    "maximumBodyTiltRad": 0.2,
+                    "maximumMeanJointJerkRadPerSec3": 7500.0,
+                },
+            },
+        )
+        self.assertTrue(gate_aware["eligible"])
+        quality_regression = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode(0.049, joint_jerk=7600.0),
+            ],
+        })
+        rejected_quality = program_safe_curriculum_improvement(
+            quality_regression,
+            baseline,
+            {
+                "gates": {
+                    "maximumMeanJointJerkRadPerSec3": 7500.0,
+                },
+            },
+        )
+        self.assertFalse(rejected_quality["eligible"])
+        self.assertFalse(
+            rejected_quality["qualityWithinPromotionGates"][
+                "jointJerkMeanAbsRadPerSec3"
+            ]
+        )
+
+    def test_balance_curriculum_checkpoint_can_select_material_recovery(self):
+        quality = {
+            "jointAccelerationMeanAbsRadPerSec2": 10.0,
+            "bodyAngularAccelerationMeanAbsRadPerSec2": 2.0,
+            "actionSlewMeanAbsPerSec": 3.0,
+            "actuatorSaturationRate": 0.0,
+            "footSlipMeanMps": 0.01,
+            "footContactImpactMeanNPerSec": 20.0,
+        }
+
+        def episode(
+            scenario: str,
+            *,
+            maximum_tilt: float,
+            mean_tilt: float,
+            stop_path: float,
+            velocity_error: float,
+        ) -> dict:
+            return {
+                "curriculum": "disturbance-balance",
+                "scenario": scenario,
+                "curriculumValidation": {
+                    "fell": False,
+                    "survivalRate": 1.0,
+                    "planarProgressRatio": None,
+                    "yawProgressRatio": None,
+                    "taskProgressRatio": 0.0,
+                    "directedPathEfficiency": None,
+                    "maximumCrossTrackM": 0.0,
+                    "meanVelocityError": velocity_error,
+                    "maximumBodyTiltRad": maximum_tilt,
+                    "meanBodyTiltRad": mean_tilt,
+                    "stopRootPathM": stop_path,
+                    "stopAbsoluteYawMotionRad": 0.001,
+                    "qualityMeans": quality,
+                },
+            }
+
+        baseline = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode(
+                    "push-left",
+                    maximum_tilt=0.077,
+                    mean_tilt=0.006,
+                    stop_path=0.097,
+                    velocity_error=0.032,
+                ),
+                episode(
+                    "push-right",
+                    maximum_tilt=0.077,
+                    mean_tilt=0.006,
+                    stop_path=0.097,
+                    velocity_error=0.032,
+                ),
+            ],
+        })
+        improved = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode(
+                    "push-left",
+                    maximum_tilt=0.068,
+                    mean_tilt=0.005,
+                    stop_path=0.090,
+                    velocity_error=0.030,
+                ),
+                episode(
+                    "push-right",
+                    maximum_tilt=0.068,
+                    mean_tilt=0.005,
+                    stop_path=0.090,
+                    velocity_error=0.030,
+                ),
+            ],
+        })
+        immaterial = deterministic_curriculum_checkpoint_rank({
+            "episodes": [
+                episode(
+                    "push-left",
+                    maximum_tilt=0.075,
+                    mean_tilt=0.005,
+                    stop_path=0.096,
+                    velocity_error=0.031,
+                ),
+                episode(
+                    "push-right",
+                    maximum_tilt=0.075,
+                    mean_tilt=0.005,
+                    stop_path=0.096,
+                    velocity_error=0.031,
+                ),
+            ],
+        })
+
+        decision = program_safe_curriculum_improvement(improved, baseline)
+        self.assertTrue(decision["eligible"])
+        self.assertEqual(decision["taskSemantics"], "balance-only")
+        self.assertEqual(
+            decision["rule"],
+            "material-curriculum-balance-dominance-over-program-step-0",
+        )
+        self.assertFalse(
+            program_safe_curriculum_improvement(
+                immaterial, baseline
+            )["eligible"]
+        )
+
+    def test_command_mixture_routes_atomic_commands_to_distinct_experts(self):
+        network = create_policy_network({
+            "kind": "command-mixture-actor-critic",
+            "observationSize": 6,
+            "actionSize": 2,
+            "hiddenSizes": [4],
+            "commandMixture": {
+                "kind": "analytic-command-magnitude-v1",
+                "commandChannel": "motion-command",
+                "commandStart": 3,
+                "commandSize": 3,
+                "experts": ["forward", "reverse", "lateral", "yaw"],
+            },
+        })
+        zero_policy_actor_output(network)
+        with torch.no_grad():
+            for index, expert in enumerate(network.experts):
+                expert[-1].bias.fill_(float(index + 1))
+        observations = torch.tensor([
+            [0.0, 0.0, 0.0, 0.12, 0.0, 0.0],
+            [0.0, 0.0, 0.0, -0.12, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, -0.06, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, -0.25],
+            [0.0, 0.0, 0.0, 0.12, 0.06, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ])
+        means, _, _ = network(observations)
+        np.testing.assert_allclose(
+            means.detach().numpy(),
+            np.asarray([
+                [1.0, 1.0],
+                [2.0, 2.0],
+                [3.0, 3.0],
+                [4.0, 4.0],
+                [5.0 / 3.0, 5.0 / 3.0],
+                [0.0, 0.0],
+            ]),
+            atol=1e-6,
+        )
+
+    def test_command_slice_can_remain_identity_normalized(self):
+        normalizer = RunningNormalizer(
+            5,
+            identity_indices=np.asarray([2, 3, 4]),
+        )
+        for value in (
+            np.asarray([1.0, -1.0, 0.12, 0.0, 0.0]),
+            np.asarray([2.0, -2.0, 0.0, -0.06, 0.25]),
+        ):
+            normalizer.update(value)
+        normalized = normalizer.normalize(
+            np.asarray([1.5, -1.5, -0.12, 0.06, -0.25])
+        )
+        np.testing.assert_allclose(
+            normalized[2:],
+            np.asarray([-0.12, 0.06, -0.25]),
+            atol=1e-6,
+        )
+        np.testing.assert_allclose(
+            normalizer.variance[2:],
+            np.ones(3),
+            atol=1e-12,
+        )
+
+    def test_command_mixture_trains_and_restores_checkpoint_on_solo12(self):
+        model, compiled = compiled_assembly("solo12-informed")
+        task = json.loads(
+            (PROJECT / "tasks" / "solo12-forward-walk.task.json").read_text()
+        )
+        task["durationSeconds"] = 0.02
+        scenario = json.loads(
+            (PROJECT / "scenarios" / "nominal.scenario.json").read_text()
+        )
+        prior_root = PROJECT / "controllers" / "solo12-command-crawl"
+        prior = json.loads((prior_root / "controller.json").read_text())
+        request = {
+            "projectDir": str(PROJECT),
+            "modelPath": str(model),
+            "compiled": compiled,
+            "task": None,
+            "scenarios": [],
+            "curriculum": [
+                {
+                    "id": "forward-skill",
+                    "role": "skill",
+                    "weight": 1.0,
+                    "task": task,
+                    "scenarios": [scenario],
+                },
+                {
+                    "id": "forward-mission",
+                    "role": "mission",
+                    "weight": 1.0,
+                    "task": {**task, "id": "short-forward-mission"},
+                    "scenarios": [scenario],
+                },
+            ],
+            "priorController": prior,
+            "priorControllerRoot": str(prior_root),
+            "priorControllerHash": hash_directory(prior_root),
+            "seed": 1431,
+            "training": {
+                "curriculumSampling": "step-share",
+                "totalSteps": 64,
+                "rolloutSteps": 32,
+                "epochs": 1,
+                "minibatchSize": 16,
+                "learningRate": 0.0003,
+                "gamma": 0.99,
+                "gaeLambda": 0.95,
+                "clipRatio": 0.2,
+                "entropyCoefficient": 0.001,
+                "residualPenalty": 0.02,
+                "deterministicCheckpoint": {
+                    "scope": "curriculum-suite",
+                    "everySteps": 32,
+                    "minimumSteps": 32,
+                    "includeInitialProgramPolicy": True,
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            PPOTrainer(
+                hidden_sizes=[16],
+                initial_log_std=-1.2,
+                command_mixture={"commandChannel": "motion-command"},
+                action_transform={
+                    "kind": "program-controller-residual",
+                    "residualScale": 0.5,
+                },
+            ).train(request, output)
+            architecture = json.loads(
+                (output / "architecture.json").read_text()
+            )
+            self.assertEqual(
+                architecture["kind"],
+                "command-mixture-actor-critic",
+            )
+            self.assertEqual(
+                architecture["commandMixture"]["experts"],
+                ["forward", "reverse", "lateral", "yaw"],
+            )
+            metrics = json.loads(
+                (output / "training-metrics.json").read_text()
+            )
+            checkpoint = metrics["deterministicCheckpointSelection"]
+            self.assertEqual(
+                [item["steps"] for item in checkpoint["candidates"]],
+                [0, 32, 64],
+            )
+            self.assertTrue(
+                (output / "checkpoints" / "00000000" / "model.pt").exists()
+            )
+            model_state = torch.load(
+                output / "model.pt",
+                map_location="cpu",
+                weights_only=True,
+            )
+            restored = create_policy_network(architecture)
+            restored.load_state_dict(model_state)
+            mean, _, _ = restored(torch.zeros((1, compiled[
+                "observationContract"
+            ]["size"])))
+            self.assertTrue(torch.isfinite(mean).all())
+
     def test_static_and_dynamic_collision_gate_share_local_assembly_edges(self):
         model_path, _ = compiled_assembly("self-righting-balanced-waist-3dof")
         model = mujoco.MjModel.from_xml_path(str(model_path))
@@ -201,14 +1245,30 @@ class RuntimeContractTest(unittest.TestCase):
             self.assertTrue(second["cached"])
             self.assertEqual(first["id"], second["id"])
             self.assertEqual(first["manifest"]["renderer"], RENDERER_ID)
+            self.assertEqual(first["manifest"]["version"], 4)
+            self.assertNotIn("runId", first["manifest"])
+            self.assertNotIn("resultHash", first["manifest"])
             self.assertEqual(first["manifest"]["frameCount"], 1)
-            self.assertEqual(len(first["manifest"]["frameHashes"]), 1)
-            frame = Path(first["path"]) / "frames" / "000000.png"
-            self.assertEqual(frame.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
-            frame.write_bytes(frame.read_bytes() + b"corrupt")
+            self.assertEqual(first["manifest"]["sourceFrameCount"], 1)
+            self.assertEqual(first["manifest"]["sourceFrameIndices"], [0])
+            self.assertEqual(first["manifest"]["sampling"]["kind"], "fixed-source-stride-v1")
+            self.assertEqual(first["manifest"]["renderMode"], "webgl-scene-v1")
+            scene = Path(first["path"]) / "scene.js"
+            self.assertIn(b"mujica-webgl-replay-scene", scene.read_bytes())
+            equivalent = render_replay({
+                **request,
+                "runtimeVersion": "different-runtime-version",
+                "runtimeSourceHash": "different-runtime-source",
+                "runId": "run-different-objective",
+                "resultHash": "0" * 64,
+                "assemblyHash": "different-assembly-metadata",
+            })
+            self.assertTrue(equivalent["cached"])
+            self.assertEqual(equivalent["id"], first["id"])
+            scene.write_bytes(scene.read_bytes() + b"corrupt")
             with self.assertRaisesRegex(RuntimeError, "integrity"):
                 render_replay(request)
-            frame.unlink()
+            scene.unlink()
             with self.assertRaisesRegex(RuntimeError, "incomplete"):
                 render_replay(request)
 
@@ -227,7 +1287,7 @@ class RuntimeContractTest(unittest.TestCase):
                 },
             }
             capture = render_replay(capture_request)
-            self.assertEqual(capture["manifest"]["version"], 2)
+            self.assertEqual(capture["manifest"]["version"], 4)
             self.assertEqual(capture["manifest"]["kind"], "mujica-hardware-capture-replay")
             self.assertEqual(capture["manifest"]["source"]["episodeId"], "commissioning")
             self.assertNotEqual(capture["id"], first["id"])
@@ -251,7 +1311,7 @@ class RuntimeContractTest(unittest.TestCase):
                 },
             }
             prediction = render_replay(prediction_request)
-            self.assertEqual(prediction["manifest"]["version"], 1)
+            self.assertEqual(prediction["manifest"]["version"], 4)
             self.assertEqual(prediction["manifest"]["kind"], "mujica-digital-twin-prediction-replay")
             self.assertEqual(prediction["manifest"]["source"]["auditId"], "twin-audit-example")
             with self.assertRaisesRegex(RuntimeError, "prediction hash"):
@@ -417,6 +1477,183 @@ class RuntimeContractTest(unittest.TestCase):
         controller = load_policy_controller(PROJECT, definition, compiled)
         self.assertEqual(POLICY_WARMUP_PASSES, 2)
         self.assertEqual(controller.warmup_passes, POLICY_WARMUP_PASSES)
+        self.assertEqual(controller.actor_execution["periodSteps"], 1)
+
+    def test_policy_controller_cadence_must_match_frozen_architecture(self):
+        model_path, compiled = compiled_assembly("solo12-informed")
+        compiled["observationContractHash"] = hash_json(
+            compiled["observationContract"]
+        )
+        compiled["actionContractHash"] = hash_json(
+            compiled["actionContract"]
+        )
+        definition = json.loads((
+            PROJECT
+            / "controllers"
+            / "solo12-in-motion-impact-parameter-policy"
+            / "controller.json"
+        ).read_text())
+        source_policy = PROJECT / "policies" / definition["policy"]
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            target_policy = project / "policies" / definition["policy"]
+            shutil.copytree(source_policy, target_policy)
+            architecture_path = target_policy / "architecture.json"
+            architecture = json.loads(architecture_path.read_text())
+            architecture["actorExecution"] = definition["execution"]
+            architecture_path.write_text(
+                json.dumps(architecture, indent=2) + "\n"
+            )
+            controller = load_policy_controller(
+                project,
+                definition,
+                compiled,
+                model_path=model_path,
+            )
+            self.assertEqual(
+                controller.actor_execution,
+                architecture["actorExecution"],
+            )
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "does not match frozen Policy architecture",
+            ):
+                load_policy_controller(
+                    project,
+                    {
+                        **definition,
+                        "execution": {
+                            **definition["execution"],
+                            "periodSteps": 1,
+                        },
+                    },
+                    compiled,
+                    model_path=model_path,
+                )
+
+    def test_diagnostic_policy_checkpoint_is_integrity_bound_and_explicit(self):
+        model_path, compiled = compiled_assembly("solo12-informed")
+        compiled["observationContractHash"] = hash_json(
+            compiled["observationContract"]
+        )
+        compiled["actionContractHash"] = hash_json(
+            compiled["actionContract"]
+        )
+        definition = json.loads((
+            PROJECT
+            / "controllers"
+            / "solo12-in-motion-impact-parameter-policy"
+            / "controller.json"
+        ).read_text())
+        policy_root = (
+            PROJECT
+            / "policies"
+            / definition["policy"]
+        )
+        checkpoint_root = policy_root / "checkpoints" / "00016384"
+        identity = {
+            "policy": definition["policy"],
+            "policyHash": hash_directory(policy_root),
+            "steps": 16384,
+            "modelHash": hash_file(checkpoint_root / "model.pt"),
+            "normalizerHash": hash_file(
+                checkpoint_root / "normalizer.json"
+            ),
+            "evaluationHash": hash_file(
+                checkpoint_root / "evaluation.json"
+            ),
+        }
+        selection = {
+            "version": 1,
+            "kind": "diagnostic-policy-checkpoint",
+            **identity,
+            "checkpointHash": hash_json(identity),
+            "authorityBoundary": {
+                "kind": "diagnostic-checkpoint",
+                "promotionAuthority": False,
+                "hardwareExecutionAuthority": False,
+            },
+        }
+        controller = load_policy_controller(
+            PROJECT,
+            definition,
+            compiled,
+            model_path=model_path,
+            checkpoint_selection=selection,
+        )
+        self.assertEqual(controller.diagnostic_checkpoint_steps, 16384)
+        self.assertEqual(
+            controller.diagnostic_checkpoint_hash,
+            selection["checkpointHash"],
+        )
+        controller.reset(7)
+        self.assertEqual(
+            controller.telemetry()["policyCheckpointSteps"],
+            16384,
+        )
+        task = json.loads((
+            PROJECT
+            / "tasks"
+            / "solo12-disturbance-stand.task.json"
+        ).read_text())
+        scenario = json.loads((
+            PROJECT
+            / "scenarios"
+            / "solo12-push-left.scenario.json"
+        ).read_text())
+        environment = RobotEnvironment(
+            model_path,
+            compiled,
+            task,
+            scenario,
+            7,
+        )
+        observation = environment.reset()
+        controller.reset(7)
+        due_steps = []
+        for step in range(41):
+            controller.set_runtime_state(environment.runtime_state())
+            action = controller.act(
+                observation,
+                float(environment.data.time),
+            )
+            telemetry = controller.telemetry()
+            if telemetry["policyActorExecution"]["due"]:
+                due_steps.append(step)
+            observation = environment.step(action).observation
+        self.assertEqual(due_steps, [0, 20, 40])
+        actor_telemetry = controller.telemetry()[
+            "policyActorExecution"
+        ]
+        self.assertEqual(actor_telemetry["inferenceCount"], 3)
+        self.assertEqual(actor_telemetry["periodSteps"], 20)
+        actor_timing = controller.runtime_actor_timing()
+        self.assertEqual(len(actor_timing["durationsNs"]), 3)
+        performance = controller_performance_summary(
+            [1_000_000] * 41,
+            1000.0,
+            controller.runtime_schedule_timing(),
+            actor_timing,
+        )
+        self.assertEqual(
+            performance["policyActorExecution"]["requestedRateHz"],
+            50.0,
+        )
+        self.assertEqual(
+            performance["policyActorExecution"]["sampleCount"],
+            3,
+        )
+        with self.assertRaisesRegex(RuntimeError, "integrity"):
+            load_policy_controller(
+                PROJECT,
+                definition,
+                compiled,
+                model_path=model_path,
+                checkpoint_selection={
+                    **selection,
+                    "modelHash": "0" * 64,
+                },
+            )
 
     def test_latency_controller_integrates_lateral_velocity_from_reset(self):
         root = PROJECT / "controllers" / "latency-aware-spatial-gait"
@@ -493,6 +1730,141 @@ class RuntimeContractTest(unittest.TestCase):
                 "finite and nonnegative|exactly 3",
             ):
                 program_residual_scale_vector(transform, 3)
+
+    def test_program_parameter_residual_is_named_bounded_and_zero_centered(self):
+        transform = {
+            "kind": "program-controller-parameter-residual",
+            "parameters": [
+                {
+                    "name": "capture-gain-delta-seconds",
+                    "unit": "s",
+                    "scale": 0.04,
+                    "minimum": -0.08,
+                    "maximum": 0.04,
+                    "maximumRatePerSecond": 0.1,
+                },
+                {
+                    "name": "capture-lateral-scale-delta",
+                    "unit": "1",
+                    "scale": 0.25,
+                    "minimum": -0.5,
+                    "maximum": 0.5,
+                    "maximumRatePerSecond": 1.0,
+                },
+            ],
+        }
+
+        class Prior:
+            def set_policy_parameter_residual(self, residual):
+                self.residual = residual
+
+        prior = Prior()
+        self.assertEqual(program_residual_action_size(transform, 12), 2)
+        np.testing.assert_allclose(
+            program_residual_scale_vector(transform, 2),
+            [0.04, 0.25],
+        )
+        applied = apply_program_parameter_residual(
+            transform,
+            prior,
+            np.asarray([4.0, -4.0]),
+            1.0,
+            np.zeros(2),
+            0.1,
+        )
+        np.testing.assert_allclose(applied, [0.01, -0.1])
+        self.assertAlmostEqual(
+            prior.residual["capture-gain-delta-seconds"],
+            0.01,
+        )
+        self.assertAlmostEqual(
+            prior.residual["capture-lateral-scale-delta"],
+            -0.1,
+        )
+        zero = apply_program_parameter_residual(
+            transform,
+            prior,
+            np.asarray([2.0, -2.0]),
+            0.0,
+            applied,
+            0.001,
+        )
+        np.testing.assert_array_equal(zero, [0.0, 0.0])
+
+    def test_program_policy_features_are_typed_causal_and_separate_from_sensors(self):
+        contract = program_policy_feature_contract(
+            {
+                "kind": "compiled-plus-causal-program-features-v1",
+                "physicalObservationSize": 3,
+                "features": [
+                    {
+                        "name": "planned-support-mask",
+                        "telemetryField": "plannedContacts",
+                        "size": 4,
+                        "minimum": 0,
+                        "maximum": 1,
+                        "default": [0, 0, 0, 0],
+                        "sampleAgeSteps": 1,
+                        "normalization": "identity",
+                    }
+                ],
+            },
+            3,
+        )
+
+        class Prior:
+            def telemetry(self):
+                return {"plannedContacts": [True, False, False, True]}
+
+        observation = {
+            "position": np.asarray([0.25, -0.5], dtype=np.float32),
+            "height": np.asarray([0.4], dtype=np.float32),
+        }
+        channels = [
+            {"name": "position", "size": 2},
+            {"name": "height", "size": 1},
+        ]
+        vector = policy_observation_vector(
+            observation,
+            channels,
+            Prior(),
+            contract,
+        )
+        np.testing.assert_allclose(
+            vector,
+            [0.25, -0.5, 0.4, 1.0, 0.0, 0.0, 1.0],
+            atol=1e-7,
+        )
+        self.assertEqual(contract["physicalObservationSize"], 3)
+        self.assertEqual(contract["features"][0]["sampleAgeSteps"], 1)
+
+        class InvalidPrior:
+            def telemetry(self):
+                return {"plannedContacts": [1, 0, 2, 0]}
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "violates Policy feature",
+        ):
+            policy_observation_vector(
+                observation,
+                channels,
+                InvalidPrior(),
+                contract,
+            )
+        with self.assertRaisesRegex(RuntimeError, "entry is invalid"):
+            program_policy_feature_contract(
+                {
+                    **contract,
+                    "features": [
+                        {
+                            **contract["features"][0],
+                            "sampleAgeSteps": 0,
+                        }
+                    ],
+                },
+                3,
+            )
 
     def test_program_residual_gate_fails_closed_and_ramps_inside_allowed_mode(self):
         class Prior:
@@ -806,6 +2178,141 @@ class RuntimeContractTest(unittest.TestCase):
             0.0,
         )
 
+    def test_training_forwards_runtime_supervisor_state_to_program_prior(self):
+        class Prior:
+            def __init__(self):
+                self.runtime_state = None
+                self.residual = None
+
+            def set_runtime_state(self, state):
+                self.runtime_state = dict(state)
+
+            def set_policy_parameter_residual(self, residual):
+                self.residual = dict(residual)
+
+            def telemetry(self):
+                return {"mode": "locomotion"}
+
+            def act(self, _observation, _time_seconds):
+                self.assert_runtime_state()
+                return np.zeros(1, dtype=np.float64)
+
+            def assert_runtime_state(self):
+                if self.runtime_state != {
+                    "missionDisturbanceActive": 1.0
+                }:
+                    raise AssertionError("Runtime state was not forwarded")
+
+        prior = Prior()
+        transform = {
+            "kind": "program-controller-parameter-residual",
+            "parameters": [{
+                "name": "gain",
+                "unit": "1",
+                "scale": 1.0,
+                "minimum": -1.0,
+                "maximum": 1.0,
+                "maximumRatePerSecond": 10.0,
+            }],
+            "residualGate": {
+                "kind": "prior-telemetry-mode",
+                "allowedModes": ["locomotion"],
+                "requiredRuntimeState": {
+                    "missionDisturbanceActive": 1.0
+                },
+            },
+        }
+        action, gate, _, applied = apply_program_residual_training_action(
+            transform,
+            prior,
+            np.asarray([0.25], dtype=np.float64),
+            {},
+            0.0,
+            0.0,
+            0.02,
+            {"missionDisturbanceActive": 1.0},
+        )
+        self.assertEqual(gate, 1.0)
+        self.assertEqual(action.tolist(), [0.0])
+        self.assertEqual(applied.tolist(), [0.25])
+        self.assertEqual(prior.residual, {"gain": 0.25})
+
+    def test_event_centered_training_warms_complete_program_state(self):
+        class Result:
+            def __init__(self, observation):
+                self.observation = observation
+                self.terminated = False
+                self.truncated = False
+
+        class Environment:
+            def __init__(self):
+                self.task = {
+                    "durationSeconds": 1.0,
+                    "missionPhases": [
+                        {"id": "start"},
+                        {"id": "impact"},
+                    ],
+                }
+                self.control_dt = 0.1
+                self.data = type("Data", (), {"time": 0.0})()
+                self.steps = 0
+
+            def mission_phase(self):
+                return {
+                    "id": "impact" if self.steps >= 2 else "start"
+                }
+
+            def runtime_state(self):
+                return {
+                    "missionDisturbanceActive": float(self.steps >= 2)
+                }
+
+            def step(self, action, motion_reference=None):
+                np.testing.assert_allclose(action, np.asarray([0.5]))
+                self.steps += 1
+                self.data.time += self.control_dt
+                return Result(
+                    {"state": np.asarray([float(self.steps)])}
+                )
+
+        class Prior:
+            def __init__(self):
+                self.states = []
+
+            def set_runtime_state(self, state):
+                self.states.append(dict(state))
+
+            def act(self, observation, time_seconds):
+                self.last_observation = observation
+                self.last_time = time_seconds
+                return np.asarray([0.5])
+
+            def telemetry(self):
+                return {"motionReference": [0.2, 0.0, 0.0]}
+
+        environment = Environment()
+        prior = Prior()
+        observation, warmup_steps = (
+            warmup_program_prior_to_mission_phase(
+                environment,
+                prior,
+                {"state": np.asarray([0.0])},
+                "impact",
+                np.asarray([-1.0]),
+                np.asarray([1.0]),
+            )
+        )
+        self.assertEqual(warmup_steps, 2)
+        self.assertEqual(observation["state"].tolist(), [2.0])
+        self.assertEqual(
+            prior.states,
+            [
+                {"missionDisturbanceActive": 0.0},
+                {"missionDisturbanceActive": 0.0},
+            ],
+        )
+        self.assertAlmostEqual(environment.data.time, 0.2)
+
     def test_program_residual_gate_ramps_each_entry_and_exits_immediately(self):
         class Prior:
             def __init__(self):
@@ -874,17 +2381,51 @@ class RuntimeContractTest(unittest.TestCase):
             )
 
     def test_quality_reward_is_explicit_normalized_and_neutral_when_omitted(self):
-        info = {"motionQuality": {
+        info = {"minimumSelfCollisionMarginM": -0.004, "motionQuality": {
             "jointAccelerationMeanAbsRadPerSec2": 500.0,
             "bodyAngularAccelerationMeanAbsRadPerSec2": 50.0,
+            "jointJerkMeanAbsRadPerSec3": 3750.0,
+            "bodyAngularJerkMeanAbsRadPerSec3": 1500.0,
             "actionSlewMeanAbsPerSec": 400.0,
             "actuatorSaturationRate": 0.5,
             "footSlipMeanMps": 0.5,
             "footContactImpactMeanNPerSec": 10000.0,
         }}
-        penalty, terms = quality_reward_penalty(info, {name: 1.0 for name in ["jointAcceleration", "bodyAngularAcceleration", "actionSlew", "actuatorSaturation", "footSlip", "footImpact"]})
-        self.assertAlmostEqual(penalty, 3.0)
-        self.assertEqual(terms, {name: 0.5 for name in terms})
+        penalty, terms = quality_reward_penalty(info, {name: 1.0 for name in ["jointAcceleration", "bodyAngularAcceleration", "jointJerk", "bodyAngularJerk", "actionSlew", "actuatorSaturation", "footSlip", "footImpact"]})
+        self.assertAlmostEqual(penalty, 4.0)
+        self.assertEqual(
+            terms,
+            {
+                **{
+                    name: 0.5
+                    for name in [
+                        "jointAcceleration",
+                        "bodyAngularAcceleration",
+                        "jointJerk",
+                        "bodyAngularJerk",
+                        "actionSlew",
+                        "actuatorSaturation",
+                        "footSlip",
+                        "footImpact",
+                    ]
+                },
+                "selfCollisionClearance": 0.0,
+            },
+        )
+        clearance_penalty, clearance_terms = quality_reward_penalty(
+            info,
+            {
+                "selfCollisionClearance": {
+                    "weight": 2.0,
+                    "minimumMarginM": 0.008,
+                    "penetrationWeight": 8.0,
+                }
+            },
+        )
+        self.assertAlmostEqual(clearance_penalty, 7.0)
+        self.assertAlmostEqual(
+            clearance_terms["selfCollisionClearance"], 7.0
+        )
         self.assertEqual(quality_reward_penalty(info, None)[0], 0.0)
 
     def test_recovery_reward_requires_authority_and_rewards_stable_support(self):
@@ -911,6 +2452,24 @@ class RuntimeContractTest(unittest.TestCase):
             },
         )
         self.assertEqual(recovery_reward_bonus(info, telemetry, weights, 0.0)[0], 0.0)
+        self.assertEqual(
+            recovery_reward_bonus(
+                info,
+                {**telemetry, "mode": "stand"},
+                weights,
+                0.08,
+            )[0],
+            0.0,
+        )
+        self.assertAlmostEqual(
+            recovery_reward_bonus(
+                info,
+                {**telemetry, "mode": "stand"},
+                {**weights, "allowedProgramModes": ["stand"]},
+                0.08,
+            )[0],
+            10.0,
+        )
         self.assertEqual(
             recovery_reward_bonus(
                 info,
@@ -975,6 +2534,31 @@ class RuntimeContractTest(unittest.TestCase):
         )
         self.assertAlmostEqual(progress_bonus, bonus + 9.0)
         self.assertEqual(progress_terms["taskTargetProgress"], 9.0)
+        moving_bonus, moving_terms = recovery_reward_bonus(
+            {
+                **info,
+                "baseLinearSpeedMps": 0.28,
+                "baseAngularSpeedRadPerSec": 0.2,
+                "recoveryTargetProgress": 0.75,
+            },
+            {
+                **telemetry,
+                "mode": "locomotion",
+                "bodyTiltRad": 0.1,
+                "supportFeet": 2,
+            },
+            {
+                "upright": 10.0,
+                "height": 2.0,
+                "stillness": 0.0,
+                "support": 4.0,
+                "taskTargetProgress": 60.0,
+                "allowedProgramModes": ["locomotion"],
+            },
+            0.08,
+        )
+        self.assertGreater(moving_bonus, 50.0)
+        self.assertEqual(moving_terms["taskTargetProgress"], 45.0)
         self.assertEqual(
             recovery_reward_bonus(
                 {**info, "recoveryTargetSatisfied": True},
@@ -1366,6 +2950,81 @@ class RuntimeContractTest(unittest.TestCase):
         self.assertEqual(metrics["meanFootSlipSpeedMps"], 0.0)
         self.assertIsNone(rows[0]["motionQuality"]["footSlipSpeedMps"])
 
+    def test_command_phases_attribute_motion_quality_to_exact_mission_segments(self):
+        task = {
+            "version": 3,
+            "durationSeconds": 0.6,
+            "controlHz": 10,
+            "motionCommandSchedule": [
+                {
+                    "atSeconds": 0.0,
+                    "command": {
+                        "frame": "world",
+                        "linearVelocityMps": [0.1, 0.0],
+                        "yawRateRadPerSec": 0.0,
+                    },
+                },
+                {
+                    "atSeconds": 0.3,
+                    "command": {
+                        "frame": "world",
+                        "linearVelocityMps": [0.3, 0.0],
+                        "yawRateRadPerSec": 0.0,
+                    },
+                },
+            ],
+        }
+        rows = []
+        joint_velocities = [0.0, 1.0, 3.0, 6.0, 12.0, 21.0]
+        actions = [0.0, 0.1, 0.2, 0.4, 0.7, 1.0]
+        forces = [0.0, 1.0, 3.0, 3.0, 7.0, 7.0]
+        for index in range(6):
+            qvel = np.zeros(8)
+            qvel[6:] = joint_velocities[index]
+            rows.append({
+                "step": index + 1,
+                "commandStep": index,
+                "qpos": [
+                    0.01 * index,
+                    0.0,
+                    0.3,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                ],
+                "qvel": qvel.tolist(),
+                "action": [actions[index], actions[index]],
+                "motionCommand": [0.0, 0.0, 0.0],
+                "footPositionWorld": np.zeros((2, 3)).tolist(),
+                "footContactForce": [forces[index], forces[index]],
+            })
+        motion_quality_metrics(rows, 10, [-1, -1], [1, 1])
+        phases = command_phase_metrics(rows, task)["commandPhases"]
+        first = phases[0]["motionQuality"]
+        second = phases[1]["motionQuality"]
+        self.assertTrue(first["motionQualityEvidenceAvailable"])
+        self.assertEqual(
+            first["meanAbsoluteJointJerkByDofRadPerSec3"],
+            [100.0, 100.0],
+        )
+        self.assertAlmostEqual(
+            second["meanJointJerkRadPerSec3"],
+            700.0 / 3.0,
+        )
+        self.assertEqual(
+            second["peakAbsoluteJointJerkByDofRadPerSec3"],
+            [300.0, 300.0],
+        )
+        self.assertAlmostEqual(
+            second["meanActionSlewRatePerSec"],
+            8.0 / 3.0,
+        )
+        self.assertAlmostEqual(
+            second["meanFootContactImpactNPerSec"],
+            40.0 / 3.0,
+        )
+
     def test_pitch_uses_mujoco_wxyz_sign_and_radian_conventions(self):
         angle = 0.4
         positive = np.array([np.cos(angle / 2), 0.0, np.sin(angle / 2), 0.0])
@@ -1384,6 +3043,293 @@ class RuntimeContractTest(unittest.TestCase):
         self.assertAlmostEqual(quaternion_body_tilt(roll), angle)
         self.assertAlmostEqual(quaternion_body_tilt(pitch), angle)
         self.assertAlmostEqual(quaternion_body_tilt(near_horizontal), np.pi / 2 - 1e-6)
+
+    def test_yaw_uses_mujoco_wxyz_sign_and_radian_conventions(self):
+        angle = 0.4
+        positive = np.array([np.cos(angle / 2), 0.0, 0.0, np.sin(angle / 2)])
+        negative = np.array([np.cos(angle / 2), 0.0, 0.0, -np.sin(angle / 2)])
+        self.assertAlmostEqual(quaternion_yaw(np.array([1.0, 0.0, 0.0, 0.0])), 0.0)
+        self.assertAlmostEqual(quaternion_yaw(positive), angle)
+        self.assertAlmostEqual(quaternion_yaw(negative), -angle)
+
+    def test_command_phase_metrics_reject_no_motion_and_phase_cancellation(self):
+        task = {
+            "version": 3,
+            "durationSeconds": 4.0,
+            "controlHz": 10,
+            "motionCommandSchedule": [
+                {"atSeconds": 0.0, "command": {"frame": "world", "linearVelocityMps": [0.1, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 1.0, "command": {"frame": "world", "linearVelocityMps": [-0.1, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 2.0, "command": {"frame": "world", "linearVelocityMps": [0.0, 0.0], "yawRateRadPerSec": 0.2}},
+                {"atSeconds": 3.0, "command": {"frame": "world", "linearVelocityMps": [0.0, 0.0], "yawRateRadPerSec": 0.0}},
+            ],
+        }
+
+        def quaternion(angle):
+            return [np.cos(angle / 2), 0.0, 0.0, np.sin(angle / 2)]
+
+        rows = []
+        for step in range(40):
+            # Forward works. Reverse is dead. Yaw reaches half its target.
+            x = min(step + 1, 10) * 0.01
+            yaw = max(0, min(step + 1 - 20, 10)) * 0.01
+            rows.append({
+                "step": step + 1,
+                "commandStep": step,
+                "qpos": [x, 0.0, 0.3, *quaternion(yaw)],
+                "motionCommand": [0.1, 0.0, 0.0],
+            })
+        metrics = command_phase_metrics(rows, task)
+        self.assertEqual(metrics["commandedPlanarPhaseCount"], 2)
+        self.assertEqual(metrics["commandedYawPhaseCount"], 1)
+        self.assertEqual(metrics["stopPhaseCount"], 1)
+        self.assertAlmostEqual(metrics["commandPhases"][0]["planarProgress"], 0.9)
+        self.assertAlmostEqual(metrics["commandPhases"][1]["planarProgress"], 0.0)
+        self.assertAlmostEqual(metrics["minimumCommandedPlanarProgress"], 0.0)
+        self.assertAlmostEqual(metrics["minimumCommandedYawProgress"], 0.5)
+
+        stationary = [
+            {
+                "step": step + 1,
+                "commandStep": step,
+                "qpos": [0.0, 0.0, 0.3, *quaternion(0.0)],
+                "motionCommand": [0.0, 0.0, 0.0],
+            }
+            for step in range(40)
+        ]
+        stationary_metrics = command_phase_metrics(stationary, task)
+        self.assertEqual(stationary_metrics["minimumCommandedPlanarProgress"], 0.0)
+        self.assertEqual(stationary_metrics["minimumCommandedYawProgress"], 0.0)
+
+    def test_command_phase_metrics_expose_thrashing_efficiency_and_stop_excursion(self):
+        task = {
+            "version": 3,
+            "durationSeconds": 2.0,
+            "controlHz": 10,
+            "motionCommandSchedule": [
+                {"atSeconds": 0.0, "command": {"frame": "world", "linearVelocityMps": [0.1, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 1.0, "command": {"frame": "world", "linearVelocityMps": [0.0, 0.0], "yawRateRadPerSec": 0.0}},
+            ],
+        }
+        rows = []
+        positions = [0.04, 0.0] * 5 + [0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for step, x in enumerate(positions):
+            rows.append({
+                "step": step + 1,
+                "commandStep": step,
+                "qpos": [x, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0],
+                "motionCommand": [0.0, 0.0, 0.0],
+            })
+        metrics = command_phase_metrics(rows, task)
+        self.assertLess(metrics["minimumCommandedPlanarPathEfficiency"], 0.05)
+        self.assertAlmostEqual(metrics["maximumStopPlanarDriftM"], 0.03)
+
+    def test_command_phase_metrics_prove_acceleration_and_deceleration(self):
+        task = {
+            "version": 3,
+            "durationSeconds": 6.0,
+            "controlHz": 10,
+            "motionCommandSchedule": [
+                {"atSeconds": 0.0, "command": {"frame": "world", "linearVelocityMps": [0.1, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 1.0, "command": {"frame": "world", "linearVelocityMps": [0.2, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 2.0, "command": {"frame": "world", "linearVelocityMps": [0.3, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 3.0, "command": {"frame": "world", "linearVelocityMps": [0.18, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 4.0, "command": {"frame": "world", "linearVelocityMps": [0.08, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 5.0, "command": {"frame": "world", "linearVelocityMps": [0.0, 0.0], "yawRateRadPerSec": 0.0}},
+            ],
+        }
+        phase_speeds = [0.08, 0.16, 0.25, 0.15, 0.06, 0.0]
+        rows = []
+        x = 0.0
+        for step in range(60):
+            x += phase_speeds[step // 10] / 10.0
+            rows.append({
+                "step": step + 1,
+                "commandStep": step,
+                "qpos": [x, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0],
+                "motionCommand": [0.0, 0.0, 0.0],
+            })
+        metrics = command_phase_metrics(rows, task)
+        self.assertEqual(metrics["accelerationTransitionCount"], 2)
+        self.assertEqual(metrics["decelerationTransitionCount"], 2)
+        self.assertAlmostEqual(
+            metrics["maximumCommandedPhaseTerminalDirectedSpeedMps"],
+            0.25,
+        )
+        self.assertAlmostEqual(
+            metrics["minimumAccelerationTerminalDirectedSpeedGainMps"],
+            0.08,
+        )
+        self.assertAlmostEqual(
+            metrics["minimumDecelerationTerminalDirectedSpeedReductionMps"],
+            0.09,
+        )
+        self.assertEqual(
+            [item["kind"] for item in metrics["locomotionSpeedTransitions"]],
+            ["acceleration", "acceleration", "deceleration", "deceleration"],
+        )
+
+    def test_command_phase_metrics_use_measured_contacts_for_running_evidence(self):
+        task = {
+            "version": 3,
+            "durationSeconds": 3.0,
+            "controlHz": 10,
+            "motionCommandSchedule": [
+                {"atSeconds": 0.0, "command": {"frame": "world", "linearVelocityMps": [0.1, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 1.0, "command": {"frame": "world", "linearVelocityMps": [0.3, 0.0], "yawRateRadPerSec": 0.0}},
+                {"atSeconds": 2.0, "command": {"frame": "world", "linearVelocityMps": [0.0, 0.0], "yawRateRadPerSec": 0.0}},
+            ],
+        }
+        rows = []
+        x = 0.0
+        for step in range(30):
+            x += (0.08 if step < 10 else 0.25 if step < 20 else 0.0) / 10.0
+            force = [8.0, 0.0, 0.0, 8.0]
+            if step in (14, 15):
+                force = [0.0, 0.0, 0.0, 0.0]
+            rows.append({
+                "step": step + 1,
+                "commandStep": step,
+                "qpos": [x, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0],
+                "motionCommand": [0.0, 0.0, 0.0],
+                "footContactForce": force,
+            })
+        metrics = command_phase_metrics(rows, task)
+        fast_phase = metrics["commandPhases"][1]
+        self.assertTrue(fast_phase["physicalSupportEvidenceAvailable"])
+        self.assertEqual(fast_phase["minimumPhysicalSupportCount"], 0)
+        self.assertAlmostEqual(fast_phase["meanPhysicalSupportCount"], 1.6)
+        self.assertEqual(fast_phase["airborneSampleCount"], 2)
+        self.assertAlmostEqual(fast_phase["airborneFraction"], 0.2)
+        self.assertEqual(fast_phase["airborneIntervalCount"], 1)
+        self.assertAlmostEqual(
+            fast_phase["maximumAirborneDurationSeconds"],
+            0.2,
+        )
+        self.assertAlmostEqual(fast_phase["diagonalSupportFraction"], 0.8)
+        self.assertEqual(metrics["peakSpeedPhaseCount"], 1)
+        self.assertTrue(metrics["peakSpeedPhysicalSupportEvidenceAvailable"])
+        self.assertEqual(metrics["peakSpeedAirbornePhaseCount"], 1)
+        self.assertAlmostEqual(
+            metrics["minimumPeakSpeedPhaseMaximumAirborneDurationSeconds"],
+            0.2,
+        )
+
+    def test_command_phase_metrics_keep_disturbance_evidence_out_of_motion_gates(self):
+        task = {
+            "version": 8,
+            "durationSeconds": 6.0,
+            "controlHz": 10,
+            "missionPhases": [
+                {"id": "operate", "intent": "operate"},
+                {"id": "impact", "intent": "disturbance"},
+                {"id": "recover", "intent": "recover"},
+                {"id": "resume-fast", "intent": "resume"},
+                {"id": "resume-slow", "intent": "resume"},
+                {"id": "stop", "intent": "stop"},
+            ],
+        }
+        phases = [
+            ("operate", [0.1, 0.0, 0.0], 0.08),
+            # The force reverses the robot while the authored command remains
+            # unchanged. This must remain visible without becoming the
+            # ordinary command-progress minimum.
+            ("impact", [0.1, 0.0, 0.0], -0.2),
+            ("recover", [0.0, 0.0, 0.0], 0.15),
+            ("resume-fast", [0.2, 0.0, 0.0], 0.18),
+            ("resume-slow", [0.1, 0.0, 0.0], 0.08),
+            ("stop", [0.0, 0.0, 0.0], 0.01),
+        ]
+        rows = []
+        x = 0.0
+        for phase_index, (stage, command, measured_speed) in enumerate(phases):
+            for offset in range(10):
+                x += measured_speed / 10.0
+                step = phase_index * 10 + offset
+                rows.append({
+                    "step": step + 1,
+                    "commandStep": step,
+                    "qpos": [x, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0],
+                    "motionCommand": command,
+                    "missionStage": stage,
+                })
+        metrics = command_phase_metrics(rows, task)
+        self.assertEqual(len(metrics["commandPhases"]), 6)
+        self.assertFalse(metrics["commandPhases"][1]["judgeEligible"])
+        self.assertFalse(metrics["commandPhases"][2]["judgeEligible"])
+        self.assertEqual(metrics["commandedPlanarPhaseCount"], 3)
+        self.assertEqual(metrics["stopPhaseCount"], 1)
+        self.assertGreater(metrics["minimumCommandedPlanarProgress"], 0.6)
+        self.assertLess(metrics["maximumStopPlanarDriftM"], 0.02)
+        self.assertEqual(metrics["accelerationTransitionCount"], 1)
+        self.assertEqual(metrics["decelerationTransitionCount"], 1)
+        self.assertEqual(
+            [
+                (item["fromPhaseIndex"], item["toPhaseIndex"])
+                for item in metrics["locomotionSpeedTransitions"]
+            ],
+            [(0, 3), (3, 4)],
+        )
+
+    def test_command_phase_metrics_use_terminal_window_after_relaunch(self):
+        task = {
+            "version": 8,
+            "durationSeconds": 6.0,
+            "controlHz": 10,
+            "missionPhases": [
+                {"id": "operate", "intent": "operate"},
+                {"id": "impact", "intent": "disturbance"},
+                {"id": "recover", "intent": "recover"},
+                {"id": "resume-fast", "intent": "resume"},
+                {"id": "decelerate", "intent": "operate"},
+                {"id": "stop", "intent": "stop"},
+            ],
+        }
+        objective = {
+            "transientMeasurement": {
+                "planarToleranceMps": 0.12,
+                "yawRateToleranceRadPerSec": 0.25,
+                "averagingSeconds": 0.3,
+                "holdSeconds": 0.2,
+            },
+        }
+        phase_rows = [
+            ("operate", [0.1, 0.0, 0.0], [0.08] * 10),
+            ("impact", [0.1, 0.0, 0.0], [-0.2] * 10),
+            ("recover", [0.0, 0.0, 0.0], [0.0] * 10),
+            (
+                "resume-fast",
+                [0.25, 0.0, 0.0],
+                [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.25, 0.25, 0.25, 0.25],
+            ),
+            ("decelerate", [0.17, 0.0, 0.0], [0.17] * 10),
+            ("stop", [0.0, 0.0, 0.0], [0.0] * 10),
+        ]
+        rows = []
+        x = 0.0
+        for phase_index, (stage, command, measured_speeds) in enumerate(phase_rows):
+            for offset, measured_speed in enumerate(measured_speeds):
+                x += measured_speed / 10.0
+                step = phase_index * 10 + offset
+                rows.append({
+                    "step": step + 1,
+                    "commandStep": step,
+                    "qpos": [x, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0],
+                    "motionCommand": command,
+                    "missionStage": stage,
+                })
+
+        metrics = command_phase_metrics(rows, task, objective)
+        resume_phase = metrics["commandPhases"][3]
+        self.assertLess(resume_phase["meanDirectedPlanarSpeedMps"], 0.2)
+        self.assertAlmostEqual(
+            resume_phase["terminalDirectedPlanarSpeedMps"],
+            0.25,
+        )
+        self.assertAlmostEqual(
+            metrics["minimumDecelerationTerminalDirectedSpeedReductionMps"],
+            0.08,
+        )
 
     def test_locomotion_score_requires_net_forward_progress(self):
         task = {"version": 2, "motionCommand": {"frame": "world", "linearVelocityMps": [0.2, 0.0], "yawRateRadPerSec": 0.0}, "durationSeconds": 3.0, "controlHz": 50}
@@ -1456,12 +3402,139 @@ class RuntimeContractTest(unittest.TestCase):
         self.assertAlmostEqual(transition["planarSettlingTimeSeconds"], 1.0)
         self.assertTrue(transition["planarSettled"])
 
+    def test_causal_recovery_uses_physical_target_not_command_settling_gate(self):
+        task = {
+            "version": 8,
+            "durationSeconds": 1.5,
+            "controlHz": 10,
+            "missionPhases": [
+                {"id": "approach", "intent": "operate"},
+                {"id": "recover", "intent": "recover"},
+                {"id": "resume", "intent": "resume"},
+            ],
+        }
+        objective = {
+            "transientMeasurement": {
+                "planarToleranceMps": 0.02,
+                "yawRateToleranceRadPerSec": 0.1,
+                "averagingSeconds": 0.2,
+                "holdSeconds": 0.2,
+            }
+        }
+        rows = []
+        for step in range(5):
+            rows.append({
+                "step": step + 1,
+                "commandStep": step,
+                "motionCommand": [0.1, 0.0, 0.0],
+                "measuredMotion": [0.1, 0.0, 0.0],
+                "missionStage": "approach",
+            })
+        for step in range(5, 10):
+            rows.append({
+                "step": step + 1,
+                "commandStep": step,
+                "motionCommand": [0.0, 0.0, 0.0],
+                "measuredMotion": [0.3, 0.0, 0.2],
+                "missionStage": "recover",
+            })
+        for step in range(10, 15):
+            rows.append({
+                "step": step + 1,
+                "commandStep": step,
+                "motionCommand": [0.1, 0.0, 0.0],
+                "measuredMotion": [0.1, 0.0, 0.0],
+                "missionStage": "resume",
+            })
+        metrics = transition_response_metrics(rows, task, objective)
+        recovery, resume = metrics["transitions"]
+        self.assertEqual(recovery["missionPhase"], "recover")
+        self.assertEqual(recovery["missionIntent"], "recover")
+        self.assertFalse(recovery["settlingEnforced"])
+        self.assertFalse(recovery["planarSettled"])
+        self.assertTrue(resume["settlingEnforced"])
+        self.assertTrue(resume["planarSettled"])
+        self.assertEqual(metrics["unsettledPlanarTransitionCount"], 0)
+        self.assertEqual(metrics["unsettledYawRateTransitionCount"], 0)
+
+    def test_causal_disturbance_preserves_transient_without_settling_gate(self):
+        task = {
+            "version": 8,
+            "durationSeconds": 0.6,
+            "controlHz": 10,
+            "missionPhases": [
+                {"id": "operate", "intent": "operate"},
+                {"id": "impact", "intent": "disturbance"},
+                {"id": "recover", "intent": "recover"},
+                {"id": "resume", "intent": "resume"},
+            ],
+        }
+        objective = {
+            "transientMeasurement": {
+                "planarToleranceMps": 0.02,
+                "yawRateToleranceRadPerSec": 0.1,
+                "averagingSeconds": 0.1,
+                "holdSeconds": 0.1,
+            }
+        }
+        rows = []
+        phases = [
+            ("operate", [0.1, 0.0, 0.0], [0.1, 0.0, 0.0]),
+            ("impact", [0.1, 0.0, 0.0], [-0.4, 0.3, 0.2]),
+            ("recover", [0.0, 0.0, 0.0], [0.2, 0.1, 0.2]),
+            ("resume", [0.1, 0.0, 0.0], [0.1, 0.0, 0.0]),
+        ]
+        for phase_index, (stage, command, measured) in enumerate(phases):
+            for offset in range(2):
+                step = phase_index * 2 + offset
+                rows.append({
+                    "step": step + 1,
+                    "commandStep": step,
+                    "motionCommand": command,
+                    "measuredMotion": measured,
+                    "missionStage": stage,
+                })
+        metrics = transition_response_metrics(rows, task, objective)
+        impact, recover, resume = metrics["transitions"]
+        self.assertEqual(impact["missionIntent"], "disturbance")
+        self.assertFalse(impact["settlingEnforced"])
+        self.assertFalse(impact["planarSettled"])
+        self.assertFalse(recover["settlingEnforced"])
+        self.assertTrue(resume["settlingEnforced"])
+        self.assertEqual(metrics["unsettledPlanarTransitionCount"], 0)
+
     def test_scenario_friction_applies_to_every_contact_geometry(self):
         model, compiled = compiled_assembly("baseline")
         task = json.loads((PROJECT / "tasks" / "stand.task.json").read_text())
         scenario = {**json.loads((PROJECT / "scenarios" / "nominal.scenario.json").read_text()), "friction": 0.37}
         environment = RobotEnvironment(model, compiled, task, scenario, 7)
         np.testing.assert_allclose(environment.model.geom_friction[:, 0], 0.37)
+
+    def test_passive_joints_use_actuator_space_for_mechanical_power(self):
+        model, compiled = compiled_assembly("solo12-recovery-spine-roll")
+        task = json.loads(
+            (PROJECT / "tasks" / "solo12-self-right.task.json").read_text()
+        )
+        scenario = json.loads(
+            (PROJECT / "scenarios" / "solo12-fallen-left.scenario.json").read_text()
+        )
+        environment = RobotEnvironment(model, compiled, task, scenario, 1206)
+        environment.reset()
+        self.assertEqual(environment.model.nv - 6, 13)
+        self.assertEqual(environment.model.nu, 12)
+
+        result = environment.step(
+            np.linspace(-0.5, 0.5, environment.model.nu, dtype=np.float64)
+        )
+        expected_power = float(
+            np.sum(
+                np.abs(
+                    environment.data.actuator_force
+                    * environment.data.actuator_velocity
+                )
+            )
+        )
+        self.assertAlmostEqual(result.info["energy"], expected_power)
 
     def test_recovery_task_applies_an_exact_fallen_pose_without_ordinary_fall_termination(self):
         model, compiled = compiled_assembly("self-righting-rigid-3dof")
@@ -1499,7 +3572,7 @@ class RuntimeContractTest(unittest.TestCase):
             {
                 "runtimeVersion": "test-runtime",
                 "runtimeSourceHash": "test-runtime-source",
-                "harnessSourceHash": "test-harness-source",
+                "evaluatorSourceHash": "test-evaluator-source",
                 "projectDir": str(PROJECT),
                 "modelPath": str(model),
                 "compiled": compiled,
@@ -1546,6 +3619,78 @@ class RuntimeContractTest(unittest.TestCase):
             )
         )
 
+    def test_evaluation_cache_reuses_exact_run_key_and_rejects_corruption(self):
+        model, compiled = compiled_assembly("baseline")
+        controller_root = PROJECT / "controllers" / "baseline-gait"
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            cache_identity = {
+                "version": 2,
+                "evaluatorSourceHash": "test-evaluator-source",
+                "controllerHash": hash_directory(controller_root),
+                "seed": 17,
+            }
+            cache_key_material = json.dumps(
+                cache_identity,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            request = {
+                "runtimeVersion": "test-runtime",
+                "runtimeSourceHash": "test-runtime-source",
+                "evaluatorSourceHash": "test-evaluator-source",
+                "projectDir": str(project),
+                "modelPath": str(model),
+                "compiled": compiled,
+                "controller": json.loads(
+                    (controller_root / "controller.json").read_text()
+                ),
+                "controllerRoot": str(controller_root),
+                "controllerHash": hash_directory(controller_root),
+                "task": json.loads(
+                    (PROJECT / "tasks" / "stand.task.json").read_text()
+                ),
+                "scenario": json.loads(
+                    (
+                        PROJECT
+                        / "scenarios"
+                        / "nominal.scenario.json"
+                    ).read_text()
+                ),
+                "objective": json.loads(
+                    (
+                        PROJECT
+                        / "objectives"
+                        / "locomotion.objective.json"
+                    ).read_text()
+                ),
+                "seed": 17,
+                "evaluationCache": {
+                    "root": str(
+                        project / ".mujica" / "evaluation-cache"
+                    ),
+                    "key": hash_json(cache_identity),
+                    "keyMaterial": cache_key_material,
+                    "identity": cache_identity,
+                    "maximumEntries": 4,
+                },
+            }
+            first = simulate(request, persist=False)
+            second = simulate(request, persist=False)
+            self.assertFalse(first["cached"])
+            self.assertTrue(second["cached"])
+            self.assertEqual(first["runKey"], second["runKey"])
+            self.assertEqual(first["resultHash"], second["resultHash"])
+            cache_result = Path(first["cachePath"]) / "result.json"
+            corrupt = json.loads(cache_result.read_text())
+            corrupt["score"]["total"] += 1
+            cache_result.write_text(json.dumps(corrupt))
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "failed integrity verification",
+            ):
+                simulate(request, persist=False)
+
     def test_push_recovery_restores_stability_without_claiming_self_righting(self):
         model, compiled = compiled_assembly("solo12-informed")
         controller_root = PROJECT / "controllers" / "solo12-home-stand"
@@ -1553,7 +3698,7 @@ class RuntimeContractTest(unittest.TestCase):
             {
                 "runtimeVersion": "test-runtime",
                 "runtimeSourceHash": "test-runtime-source",
-                "harnessSourceHash": "test-harness-source",
+                "evaluatorSourceHash": "test-evaluator-source",
                 "projectDir": str(PROJECT),
                 "modelPath": str(model),
                 "compiled": compiled,
@@ -1896,6 +4041,132 @@ class RuntimeContractTest(unittest.TestCase):
         )
         self.assertEqual(deadline_event["source"], "task-mission-exit")
 
+    def test_measured_support_push_waits_for_force_dwell_and_fails_closed(self):
+        model, compiled = compiled_assembly("force-sensing-3dof")
+        command = {
+            "frame": "world",
+            "linearVelocityMps": [0.0, 0.0],
+            "yawRateRadPerSec": 0.0,
+        }
+        task = {
+            "version": 8,
+            "id": "state-triggered-disturbance",
+            "name": "State-triggered disturbance",
+            "durationSeconds": 0.4,
+            "controlHz": 50,
+            "healthyHeight": [0.001, 0.8],
+            "terminateOnFall": False,
+            "missionPhases": [
+                {"id": "approach", "name": "Approach", "intent": "operate", "requiredCapabilities": ["walking"], "command": command, "exit": {"kind": "external-push-start", "timeoutSeconds": 0.12}},
+                {"id": "impact", "name": "Impact", "intent": "disturbance", "requiredCapabilities": ["impact"], "command": command, "exit": {"kind": "external-push-end", "timeoutSeconds": 0.08}},
+                {"id": "recover", "name": "Recover", "intent": "recover", "requiredCapabilities": ["recovery"], "command": command, "exit": {"kind": "recovery-stable", "timeoutSeconds": 0.08}},
+                {"id": "resume", "name": "Resume", "intent": "resume", "requiredCapabilities": ["resume"], "command": command, "exit": {"kind": "elapsed", "afterSeconds": 0.02}},
+                {"id": "stop", "name": "Stop", "intent": "stop", "requiredCapabilities": ["stop"], "command": command, "exit": {"kind": "elapsed", "afterSeconds": 0.02}},
+            ],
+            "recoveryTarget": {
+                "minimumBaseHeightM": 0.001,
+                "maximumBodyTiltRad": np.pi,
+                "maximumLinearSpeedMps": 100.0,
+                "maximumAngularSpeedRadPerSec": 100.0,
+                "holdSeconds": 0.02,
+            },
+        }
+        base_scenario = json.loads(
+            (
+                PROJECT
+                / "scenarios"
+                / "mission-impact-left.scenario.json"
+            ).read_text()
+        )
+        scenario = {
+            **base_scenario,
+            "version": 3,
+            "externalPush": {
+                "trigger": {
+                    "kind": "measured-support",
+                    "notBeforeSeconds": 0.02,
+                    "timeoutSeconds": 0.08,
+                    "minimumSupportingFeet": 2,
+                    "contactForceThresholdNewton": 1.0,
+                    "minimumTotalForceNewton": 10.0,
+                    "minimumDwellSeconds": 0.04,
+                },
+                "durationSeconds": 0.02,
+                "forceNewton": 1.0,
+                "directionXY": [0.0, 1.0],
+            },
+        }
+        environment = RobotEnvironment(model, compiled, task, scenario, 42)
+        environment.reset()
+        environment.foot_contact_forces = lambda: np.asarray(
+            [6.0, 6.0, 0.0, 0.0],
+            dtype=np.float64,
+        )
+        results = [environment.step(np.zeros(12)) for _ in range(4)]
+        self.assertTrue(results[-1].info["pushing"])
+        self.assertEqual(
+            results[-1].info["missionTransition"]["cause"],
+            "external-push-start",
+        )
+        trigger = results[-1].info["externalPushTrigger"]
+        self.assertEqual(trigger["status"], "triggered")
+        self.assertEqual(trigger["supportingFeet"], 2)
+        self.assertAlmostEqual(trigger["totalSupportForceNewton"], 12.0)
+        self.assertAlmostEqual(trigger["qualifyingSinceSeconds"], 0.02)
+        self.assertAlmostEqual(trigger["qualifiedDwellSeconds"], 0.04)
+        self.assertAlmostEqual(trigger["triggeredAtSeconds"], 0.06)
+        trigger_event = next(
+            event
+            for event in environment.events
+            if event["type"] == "scenario.push-triggered"
+        )
+        self.assertEqual(
+            trigger_event["source"],
+            "scenario-external-push-trigger",
+        )
+        self.assertAlmostEqual(trigger_event["time"], 0.06)
+
+        timeout_scenario = {
+            **scenario,
+            "externalPush": {
+                **scenario["externalPush"],
+                "trigger": {
+                    **scenario["externalPush"]["trigger"],
+                    "timeoutSeconds": 0.04,
+                    "minimumTotalForceNewton": 100.0,
+                },
+            },
+        }
+        timed = RobotEnvironment(
+            model,
+            compiled,
+            task,
+            timeout_scenario,
+            42,
+        )
+        timed.reset()
+        timed.foot_contact_forces = environment.foot_contact_forces
+        timeout_results = [
+            timed.step(np.zeros(12))
+            for _ in range(4)
+        ]
+        self.assertTrue(
+            all(not result.info["pushing"] for result in timeout_results)
+        )
+        self.assertTrue(timed.external_push_trigger_timed_out)
+        timeout_event = next(
+            event
+            for event in timed.events
+            if event["type"] == "scenario.push-trigger-timeout"
+        )
+        self.assertAlmostEqual(timeout_event["time"], 0.06)
+        self.assertEqual(timeout_event["status"], "timed-out")
+        self.assertEqual(timeout_event["supportingFeet"], 2)
+        self.assertAlmostEqual(
+            timeout_event["totalSupportForceNewton"],
+            12.0,
+        )
+
     def test_phased_self_right_controller_classifies_pose_and_exposes_phase_telemetry(self):
         root = PROJECT / "controllers" / "phased-self-right"
         definition = json.loads((root / "controller.json").read_text())
@@ -2035,6 +4306,273 @@ class RuntimeContractTest(unittest.TestCase):
             controller.reset(3)
             np.testing.assert_allclose(controller.act({}, 0.5), [3.5])
 
+    def test_program_controller_runtime_owns_deterministic_multi_rate_schedule(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "controller.py").write_text(
+                "import numpy as np\n"
+                "class ScheduledController:\n"
+                "    def reset(self, seed):\n"
+                "        self.events = []\n"
+                "        self.value = 0.0\n"
+                "    def update_stage(self, stage_id, observation, time_seconds, tick):\n"
+                "        self.events.append((tick['step'], stage_id, tick['invocation']))\n"
+                "        try:\n"
+                "            observation['sensor'][0] = -1.0\n"
+                "        except ValueError:\n"
+                "            pass\n"
+                "        else:\n"
+                "            raise RuntimeError('scheduled observation was writable')\n"
+                "        self.value += {'estimator': 1.0, 'planner': 10.0, 'wbc': 100.0}[stage_id]\n"
+                "    def act(self, observation, time_seconds):\n"
+                "        return np.asarray([self.value])\n"
+                "    def telemetry(self): return {'value': self.value}\n"
+                "def create_controller(config): return ScheduledController()\n"
+            )
+            definition = {
+                "id": "scheduled",
+                "entry": "controller.py",
+                "config": {},
+                "execution": {
+                    "kind": "deterministic-multi-rate-v1",
+                    "stages": [
+                        {
+                            "id": "estimator",
+                            "periodSteps": 1,
+                            "phaseSteps": 0,
+                        },
+                        {
+                            "id": "planner",
+                            "periodSteps": 4,
+                            "phaseSteps": 0,
+                        },
+                        {
+                            "id": "wbc",
+                            "periodSteps": 2,
+                            "phaseSteps": 0,
+                        },
+                    ],
+                },
+            }
+            controller = load_program_controller(root, definition)
+            controller.reset(11)
+            observation = {"sensor": np.asarray([7.0])}
+            actions = [
+                float(controller.act(observation, step * 0.001)[0])
+                for step in range(5)
+            ]
+            self.assertEqual(
+                controller.events,
+                [
+                    (0, "estimator", 0),
+                    (0, "planner", 0),
+                    (0, "wbc", 0),
+                    (1, "estimator", 1),
+                    (2, "estimator", 2),
+                    (2, "wbc", 1),
+                    (3, "estimator", 3),
+                    (4, "estimator", 4),
+                    (4, "planner", 1),
+                    (4, "wbc", 2),
+                ],
+            )
+            self.assertEqual(actions, [111.0, 112.0, 213.0, 214.0, 325.0])
+            np.testing.assert_allclose(observation["sensor"], [7.0])
+            telemetry = read_controller_telemetry(controller)
+            self.assertEqual(
+                telemetry["runtimeSchedule"]["completedStep"],
+                4,
+            )
+            self.assertEqual(
+                telemetry["runtimeSchedule"]["dueStages"],
+                ["estimator", "planner", "wbc"],
+            )
+            self.assertEqual(
+                [
+                    stage["invocationCount"]
+                    for stage in telemetry["runtimeSchedule"]["stages"]
+                ],
+                [5, 2, 3],
+            )
+            timing = controller.runtime_schedule_timing()
+            performance = controller_performance_summary(
+                [1_000_000] * 5,
+                1000.0,
+                timing,
+            )
+            self.assertEqual(
+                [
+                    stage["requestedRateHz"]
+                    for stage in performance["runtimeSchedule"]["stages"]
+                ],
+                [1000.0, 250.0, 500.0],
+            )
+            self.assertEqual(
+                [
+                    stage["sampleCount"]
+                    for stage in performance["runtimeSchedule"]["stages"]
+                ],
+                [5, 2, 3],
+            )
+            controller.reset(12)
+            controller.act(observation, 99.0)
+            self.assertEqual(
+                controller.events[:3],
+                [
+                    (0, "estimator", 0),
+                    (0, "planner", 0),
+                    (0, "wbc", 0),
+                ],
+            )
+
+    def test_scheduled_program_controller_fails_closed_on_invalid_contract(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "controller.py").write_text(
+                "import numpy as np\n"
+                "class Controller:\n"
+                "    def reset(self, seed): pass\n"
+                "    def act(self, observation, time_seconds): return np.zeros(1)\n"
+                "def create_controller(config): return Controller()\n"
+            )
+            definition = {
+                "id": "invalid-scheduled",
+                "entry": "controller.py",
+                "config": {},
+                "execution": {
+                    "kind": "deterministic-multi-rate-v1",
+                    "stages": [{
+                        "id": "wbc",
+                        "periodSteps": 2,
+                        "phaseSteps": 0,
+                    }],
+                },
+            }
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "must provide update_stage",
+            ):
+                load_program_controller(root, definition)
+
+    def test_program_controller_runtime_context_is_explicit_and_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "controller.py").write_text(
+                "import numpy as np\n"
+                "class ContextController:\n"
+                "    def __init__(self, context): self.context = context\n"
+                "    def reset(self, seed): self.seed = seed\n"
+                "    def act(self, observation, time_seconds): return np.asarray([self.seed + time_seconds])\n"
+                "def create_controller(config, context): return ContextController(context)\n"
+            )
+            definition = {
+                "id": "context-aware",
+                "entry": "controller.py",
+                "interface": {"runtimeContext": "compiled-mujoco-v1"},
+                "config": {},
+            }
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "requires Runtime context 'compiled-mujoco-v1'",
+            ):
+                load_program_controller(root, definition)
+            compiled = {
+                "id": "test-assembly",
+                "assemblyHash": "assembly",
+                "executionHash": "execution",
+                "modelHash": "model",
+                "plantHash": "plant",
+                "baseId": "robot",
+                "baseHash": "base",
+                "morphology": {"class": "legged"},
+                "designProvenance": {"basis": "adapted"},
+                "components": [],
+                "observationContract": {"channels": []},
+                "actionContract": {"channels": []},
+            }
+            context = compiled_mujoco_runtime_context(
+                root / "model.xml",
+                compiled,
+            )
+            controller = load_program_controller(root, definition, context)
+            self.assertEqual(
+                controller.context["assembly"]["plantHash"],
+                "plant",
+            )
+            self.assertEqual(
+                controller.context["modelPath"],
+                str((root / "model.xml").resolve()),
+            )
+
+    def test_model_aware_solo12_contact_inverse_dynamics_executes(self):
+        model_path, compiled = compiled_assembly("solo12-informed")
+        root = PROJECT / "controllers" / "solo12-command-crawl"
+        definition = json.loads((root / "controller.json").read_text())
+        definition["config"]["planningMode"] = (
+            "legacy-contact-inverse-dynamics"
+        )
+        definition["config"]["inverseDynamicsBlend"] = 0.15
+        controller = load_program_controller(
+            root,
+            definition,
+            compiled_mujoco_runtime_context(model_path, compiled),
+        )
+        task = json.loads(
+            (PROJECT / "tasks" / "solo12-command-stand.task.json").read_text()
+        )
+        scenario = json.loads(
+            (PROJECT / "scenarios" / "nominal.scenario.json").read_text()
+        )
+        environment = RobotEnvironment(
+            model_path,
+            compiled,
+            task,
+            scenario,
+            1401,
+        )
+        observation = environment.reset()
+        controller.reset(1401)
+        action = controller.act(observation, 0.0)
+        telemetry = read_controller_telemetry(controller)
+        self.assertEqual(action.shape, (12,))
+        self.assertTrue(np.all(np.isfinite(action)))
+        self.assertLessEqual(float(np.max(np.abs(action))), 2.5)
+        self.assertEqual(telemetry["plannedContacts"], [True] * 4)
+        self.assertEqual(
+            telemetry["executionArchitecture"],
+            "runtime-multi-rate-filtered-wbc",
+        )
+        self.assertEqual(
+            telemetry["runtimeSchedule"]["dueStages"],
+            [
+                "state-estimator",
+                "command-planner",
+                "whole-body-control",
+            ],
+        )
+        self.assertEqual(
+            [
+                stage["invocationCount"]
+                for stage in telemetry["runtimeSchedule"]["stages"]
+            ],
+            [1, 1, 1],
+        )
+        desired_forces = np.asarray(
+            telemetry["desiredContactForcesN"],
+            dtype=np.float64,
+        )
+        self.assertTrue(np.all(desired_forces[:, 2] > 0.0))
+        self.assertTrue(
+            np.all(
+                np.isfinite(
+                    np.asarray(
+                        telemetry["inverseDynamicsTorqueNm"],
+                        dtype=np.float64,
+                    )
+                )
+            )
+        )
+
     def test_self_righting_score_rewards_success_and_penalizes_slow_recovery(self):
         objective = {
             "weights": {
@@ -2054,6 +4592,33 @@ class RuntimeContractTest(unittest.TestCase):
         failed = score_metrics({**base, "selfRightingSuccess": 0, "timeToStableStandSeconds": 6.0}, objective, compiled)["total"]
         self.assertGreater(fast, slow)
         self.assertGreater(slow, failed)
+
+    def test_balance_score_can_reward_lower_peak_tilt(self):
+        objective = {
+            "weights": {
+                "survival": 0, "velocityTracking": 0, "upright": 0, "peakTilt": 100,
+                "energy": 0, "smoothness": 0, "componentMass": 0,
+                "sensorChannels": 0, "trainingSteps": 0,
+            },
+        }
+        base = {
+            "survivalRate": 1, "meanVelocityTrackingError": 0,
+            "forwardProgress": 1, "meanUpright": 1, "lateralDrift": 0,
+            "meanEnergy": 0, "meanSmoothness": 0,
+        }
+        compiled = {"totalMassKg": 0, "sensorChannelCount": 0}
+        stable = score_metrics(
+            {**base, "maximumBodyTiltRad": 0.07},
+            objective,
+            compiled,
+        )
+        tilted = score_metrics(
+            {**base, "maximumBodyTiltRad": 0.09},
+            objective,
+            compiled,
+        )
+        self.assertAlmostEqual(stable["terms"]["peakTilt"], -7.0)
+        self.assertGreater(stable["total"], tilted["total"])
 
     def test_transition_controller_is_exact_for_an_unchanged_forward_command(self):
         baseline_root = PROJECT / "controllers" / "command-tracking-gait"; transition_root = PROJECT / "controllers" / "transition-aware-gait"
@@ -2530,6 +5095,125 @@ class RuntimeContractTest(unittest.TestCase):
         self.assertLess(second.info["lateralDisplacement"], 0.02)
         self.assertEqual(second.info["missionPhaseEnteredAtSeconds"], 0.02)
 
+    def test_causal_mission_can_require_recovery_while_tracking_motion(self):
+        model, compiled = compiled_assembly("force-sensing-3dof")
+        task = {
+            "version": 8,
+            "id": "moving-recovery",
+            "name": "Moving recovery",
+            "controlHz": 50,
+            "healthyHeight": [0.05, 0.8],
+            "terminateOnFall": False,
+            "recoveryTarget": {
+                "minimumBaseHeightM": 0.2,
+                "maximumBodyTiltRad": 0.35,
+                "maximumLinearSpeedMps": 0.4,
+                "maximumAngularSpeedRadPerSec": 0.5,
+                "maximumPlanarTrackingErrorMps": 0.05,
+                "maximumYawRateTrackingErrorRadPerSec": 0.1,
+                "holdSeconds": 0.02,
+            },
+            "missionPhases": [{
+                "id": "recover",
+                "name": "Recover while moving",
+                "intent": "recover",
+                "requiredCapabilities": ["in-motion-impact-rejection"],
+                "command": {
+                    "frame": "world",
+                    "linearVelocityMps": [0.2, 0],
+                    "yawRateRadPerSec": 0,
+                },
+                "exit": {"kind": "recovery-stable", "timeoutSeconds": 1},
+            }],
+            "durationSeconds": 1,
+        }
+        scenario = json.loads(
+            (PROJECT / "scenarios" / "nominal.scenario.json").read_text()
+        )
+        environment = RobotEnvironment(
+            model, compiled, task, scenario, 42
+        )
+        environment.reset()
+        environment.data.qvel[0] = 0.2
+        self.assertTrue(environment.recovery_target_satisfied())
+        self.assertEqual(
+            environment.runtime_state()["missionRecoveryActive"], 1.0
+        )
+        self.assertEqual(
+            environment.runtime_state()["missionDisturbanceActive"], 0.0
+        )
+        environment.data.qvel[0] = 0.1
+        self.assertFalse(environment.recovery_target_satisfied())
+        environment.data.qvel[0] = 0.2
+        environment.data.qvel[5] = 0.2
+        self.assertFalse(environment.recovery_target_satisfied())
+
+    def test_moving_recovery_window_filters_periodic_velocity_but_keeps_pose_safety_hard(self):
+        model, compiled = compiled_assembly("force-sensing-3dof")
+        command = {
+            "frame": "world",
+            "linearVelocityMps": [0.2, 0],
+            "yawRateRadPerSec": 0,
+        }
+        task = {
+            "version": 8,
+            "id": "windowed-moving-recovery",
+            "name": "Windowed moving recovery",
+            "controlHz": 50,
+            "healthyHeight": [0.05, 0.8],
+            "terminateOnFall": False,
+            "recoveryTarget": {
+                "minimumBaseHeightM": 0.2,
+                "maximumBodyTiltRad": 0.1,
+                "maximumLinearSpeedMps": 0.4,
+                "maximumAngularSpeedRadPerSec": 0.25,
+                "maximumPlanarTrackingErrorMps": 0.05,
+                "maximumYawRateTrackingErrorRadPerSec": 0.1,
+                "measurementWindowSeconds": 0.04,
+                "holdSeconds": 0.02,
+            },
+            "missionPhases": [{
+                "id": "recover",
+                "name": "Recover while moving",
+                "intent": "recover",
+                "requiredCapabilities": ["in-motion-impact-rejection"],
+                "command": command,
+                "exit": {"kind": "recovery-stable", "timeoutSeconds": 1},
+            }],
+            "durationSeconds": 1,
+        }
+        scenario = json.loads(
+            (PROJECT / "scenarios" / "nominal.scenario.json").read_text()
+        )
+        environment = RobotEnvironment(
+            model, compiled, task, scenario, 42
+        )
+        environment.reset()
+        environment.recovery_measurement_history.clear()
+        environment.data.qvel[:6] = [0.1, 0, 0, 1, 0, 0]
+        environment._append_recovery_measurement()
+        self.assertFalse(environment.recovery_target_satisfied())
+        environment.data.qvel[:6] = [0.3, 0, 0, -1, 0, 0]
+        environment._append_recovery_measurement()
+        self.assertTrue(environment.recovery_target_satisfied())
+        self.assertEqual(
+            environment.recovery_target_progress()["measurementWindow"],
+            1.0,
+        )
+
+        unsafe_roll = 0.2
+        environment.data.qpos[3:7] = [
+            np.cos(unsafe_roll / 2),
+            np.sin(unsafe_roll / 2),
+            0,
+            0,
+        ]
+        environment.data.qvel[:6] = [0.2, 0, 0, 0, 0, 0]
+        environment._append_recovery_measurement()
+        environment.data.qpos[3:7] = [1, 0, 0, 0]
+        environment._append_recovery_measurement()
+        self.assertFalse(environment.recovery_target_satisfied())
+
     def test_mission_reward_is_signed_and_requires_actor_authority(self):
         info = {
             "missionPhase": "traverse",
@@ -2538,7 +5222,15 @@ class RuntimeContractTest(unittest.TestCase):
             "normalizedProgressRate": -0.5,
             "velocityError": 0.2,
         }
-        weights = {"commandProgress": 3.0, "velocityTracking": 0.5, "stopStability": 1.0}
+        weights = {
+            "commandProgress": 3.0,
+            "velocityTracking": 0.5,
+            "stopStability": 1.0,
+            "airborneRunning": {
+                "weight": 2.0,
+                "minimumCommandSpeedMps": 0.25,
+            },
+        }
         self.assertEqual(mission_reward_bonus(info, weights, 0.0)[0], 0.0)
         bonus, terms = mission_reward_bonus(info, weights, 0.1)
         self.assertLess(bonus, 0.0)
@@ -2549,6 +5241,28 @@ class RuntimeContractTest(unittest.TestCase):
         }, weights, 0.1)
         self.assertEqual(stop_bonus, 1.0)
         self.assertEqual(stop_terms["stopStability"], 1.0)
+        flight_bonus, flight_terms = mission_reward_bonus({
+            **info,
+            "missionPhase": "fast-approach",
+            "motionCommand": np.asarray([0.28, 0.0, 0.0]),
+            "normalizedProgressRate": 1.0,
+            "velocityError": 0.0,
+            "upright": 1.0,
+            "allFeetAirborne": True,
+        }, weights, 0.1)
+        self.assertEqual(flight_terms["airborneRunning"], 2.0)
+        self.assertEqual(flight_bonus, 5.5)
+        grounded_bonus, grounded_terms = mission_reward_bonus({
+            **info,
+            "missionPhase": "fast-approach",
+            "motionCommand": np.asarray([0.28, 0.0, 0.0]),
+            "normalizedProgressRate": 1.0,
+            "velocityError": 0.0,
+            "upright": 1.0,
+            "allFeetAirborne": False,
+        }, weights, 0.1)
+        self.assertEqual(grounded_terms["airborneRunning"], 0.0)
+        self.assertEqual(grounded_bonus, 3.5)
         causal_weights = {
             **weights,
             "recoverySuccess": 100.0,
@@ -2587,6 +5301,89 @@ class RuntimeContractTest(unittest.TestCase):
         self.assertEqual(completed_bonus, 200.0)
         self.assertEqual(completed_terms["recoverySuccess"], 100.0)
         self.assertEqual(completed_terms["timeoutFreeCompletion"], 100.0)
+
+    def test_mission_reward_attributes_deceleration_and_transition_tracking(self):
+        weights = {
+            "decelerationTracking": 4.0,
+            "transitionTracking": 20.0,
+            "yawTracking": 1.0,
+            "crossTrackPenalty": 3.0,
+            "bodyTiltPenalty": 2.0,
+        }
+        info = {
+            "missionPhase": "decelerate",
+            "missionIntent": "operate",
+            "motionCommand": np.asarray([0.18, 0.0, 0.0]),
+            "planarVelocityError": 0.05,
+            "yawRateError": 0.0,
+            "lateralDisplacement": 0.08,
+            "bodyTiltRad": 0.35,
+            "velocityError": 0.05,
+            "normalizedProgressRate": 1.0,
+            "missionTransition": {
+                "from": "decelerate",
+                "to": "crawl",
+            },
+        }
+        expected_scale = float(np.exp(-0.5))
+        self.assertEqual(
+            mission_reward_bonus(info, weights, 0.0)[0],
+            0.0,
+        )
+        bonus, terms = mission_reward_bonus(info, weights, 1.0)
+        self.assertAlmostEqual(
+            terms["decelerationTracking"],
+            4.0 * expected_scale,
+        )
+        self.assertAlmostEqual(
+            terms["transitionTracking"],
+            20.0 * expected_scale,
+        )
+        self.assertEqual(terms["yawTracking"], 1.0)
+        self.assertEqual(terms["crossTrackPenalty"], -3.0)
+        self.assertEqual(terms["bodyTiltPenalty"], -2.0)
+        self.assertAlmostEqual(
+            bonus,
+            24.0 * expected_scale - 4.0,
+        )
+
+    def test_scheduled_command_reward_uses_the_same_active_command_without_mission_phases(self):
+        weights = {
+            "commandProgress": 3.0,
+            "velocityTracking": 0.5,
+            "stopStability": 1.0,
+        }
+        forward_bonus, forward_terms = mission_reward_bonus({
+            "missionPhase": None,
+            "missionIntent": None,
+            "motionCommand": np.asarray([0.1, 0.0, 0.0]),
+            "normalizedProgressRate": 0.5,
+            "velocityError": 0.0,
+        }, weights, 0.1)
+        self.assertEqual(forward_terms["commandProgress"], 1.5)
+        self.assertEqual(forward_terms["velocityTracking"], 0.5)
+        self.assertEqual(forward_bonus, 2.0)
+
+        yaw_bonus, yaw_terms = mission_reward_bonus({
+            "missionPhase": None,
+            "missionIntent": None,
+            "motionCommand": np.asarray([0.0, 0.0, 0.25]),
+            "normalizedProgressRate": 0.0,
+            "velocityError": 0.0,
+        }, weights, 0.1)
+        self.assertEqual(yaw_terms["commandProgress"], 0.0)
+        self.assertEqual(yaw_terms["velocityTracking"], 0.5)
+        self.assertEqual(yaw_bonus, 0.5)
+
+        stop_bonus, stop_terms = mission_reward_bonus({
+            "missionPhase": None,
+            "missionIntent": None,
+            "motionCommand": np.zeros(3),
+            "normalizedProgressRate": 0.0,
+            "velocityError": 0.0,
+        }, weights, 0.1)
+        self.assertEqual(stop_terms["stopStability"], 1.0)
+        self.assertEqual(stop_bonus, 1.0)
 
     def test_bilateral_symmetry_is_a_complete_compiled_abi_involution(self):
         observation_contract = {
@@ -2858,6 +5655,12 @@ class RuntimeContractTest(unittest.TestCase):
             warm_request = json.loads(json.dumps(base_request))
             warm_request["projectDir"] = str(project)
             warm_request["seed"] = 72
+            warm_request["training"]["deterministicCheckpoint"] = {
+                "scope": "curriculum-suite",
+                "everySteps": 32,
+                "minimumSteps": 32,
+                "includeWarmStartPolicyBaseline": True,
+            }
             warm_request["warmStart"] = {
                 "policy": "parent-policy",
                 "root": str(parent),
@@ -2884,6 +5687,44 @@ class RuntimeContractTest(unittest.TestCase):
                 (output / "training-metrics.json").read_text()
             )
             self.assertEqual(result["warmStartPolicy"], "parent-policy")
+            checkpoint_selection = metrics[
+                "deterministicCheckpointSelection"
+            ]
+            self.assertEqual(
+                [
+                    item["steps"]
+                    for item in checkpoint_selection["candidates"]
+                ],
+                [0, 32, 64],
+            )
+            self.assertEqual(
+                checkpoint_selection["initialWarmStartPolicy"][
+                    "semantics"
+                ],
+                "immutable-warm-start-policy-head",
+            )
+            self.assertEqual(
+                checkpoint_selection["warmStartSafeSelection"][
+                    "baselineStep"
+                ],
+                0,
+            )
+            self.assertEqual(
+                checkpoint_selection["initialProbeSource"],
+                "warm-start-trust-region-anchor",
+            )
+            self.assertTrue(
+                checkpoint_selection["candidates"][0][
+                    "warmStartSafeAgainstInitial"
+                ]["eligible"]
+            )
+            self.assertEqual(
+                sum(
+                    int(item["selected"])
+                    for item in checkpoint_selection["candidates"]
+                ),
+                1,
+            )
             self.assertTrue(metrics["warmStart"]["initialWeightsByteIdentical"])
             self.assertEqual(metrics["warmStart"]["normalizerMode"], "frozen")
             self.assertEqual(
@@ -2972,10 +5813,31 @@ class RuntimeContractTest(unittest.TestCase):
                 "gaeLambda": 0.95,
                 "clipRatio": 0.2,
                 "entropyCoefficient": 0.01,
+                "deterministicCheckpoint": {
+                    "scope": "curriculum-suite",
+                    "everySteps": 32,
+                    "minimumSteps": 32,
+                    "probesPerScenario": 2,
+                    "actorExecution": {
+                        "kind": "deterministic-actor-hold-v1",
+                        "periodSteps": 4,
+                        "phaseSteps": 0,
+                        "hold": "zero-order-hold",
+                    },
+                },
             },
         }
         with tempfile.TemporaryDirectory() as directory:
             PPOTrainer(hidden_sizes=[16]).train(request, Path(directory))
+            architecture = json.loads(
+                (Path(directory) / "architecture.json").read_text()
+            )
+            self.assertEqual(
+                architecture["actorExecution"],
+                request["training"]["deterministicCheckpoint"][
+                    "actorExecution"
+                ],
+            )
             metrics = json.loads((Path(directory) / "training-metrics.json").read_text())
             coverage = metrics["curriculumCoverage"]
             self.assertEqual(set(coverage), {"skill", "mission"})
@@ -3013,6 +5875,72 @@ class RuntimeContractTest(unittest.TestCase):
                 64,
             )
             self.assertIsNone(metrics["deterministicMissionProbe"])
+            probe = metrics["deterministicCurriculumProbe"]
+            self.assertFalse(probe["trainingBudgetCharged"])
+            self.assertEqual(
+                metrics["deterministicFinalProbeSource"],
+                "selected-checkpoint-reuse",
+            )
+            self.assertEqual(
+                probe["actorExecution"],
+                architecture["actorExecution"],
+            )
+            self.assertEqual(len(probe["episodes"]), 4)
+            self.assertEqual(
+                probe["actorInferenceCount"],
+                sum(
+                    (item["steps"] + 3) // 4
+                    for item in probe["episodes"]
+                ),
+            )
+            self.assertEqual(
+                probe["actorHeldStepCount"],
+                sum(item["steps"] for item in probe["episodes"])
+                - probe["actorInferenceCount"],
+            )
+            self.assertTrue(all(
+                item["actorInferenceCount"] == (item["steps"] + 3) // 4
+                and item["actorHeldStepCount"]
+                == item["steps"] - item["actorInferenceCount"]
+                for item in probe["episodes"]
+            ))
+            self.assertEqual(
+                {item["probeRepeat"] for item in probe["episodes"]},
+                {0, 1},
+            )
+            self.assertTrue(all(
+                "taskProgressRatio" in item["curriculumValidation"]
+                and "directedPathEfficiency" in item["curriculumValidation"]
+                for item in probe["episodes"]
+            ))
+            checkpoint = metrics["deterministicCheckpointSelection"]
+            self.assertEqual(checkpoint["scope"], "curriculum-suite")
+            self.assertEqual(
+                [item["steps"] for item in checkpoint["candidates"]],
+                [32, 64],
+            )
+            self.assertEqual(
+                sum(int(item["selected"]) for item in checkpoint["candidates"]),
+                1,
+            )
+            for steps in (32, 64):
+                checkpoint_root = (
+                    Path(directory) / "checkpoints" / f"{steps:08d}"
+                )
+                self.assertTrue((checkpoint_root / "model.pt").exists())
+                self.assertTrue((checkpoint_root / "normalizer.json").exists())
+                evaluation = json.loads(
+                    (checkpoint_root / "evaluation.json").read_text()
+                )
+                self.assertEqual(evaluation["steps"], steps)
+                self.assertEqual(
+                    evaluation["probe"]["actorExecution"],
+                    architecture["actorExecution"],
+                )
+                self.assertEqual(
+                    len(evaluation["probe"]["episodes"]),
+                    4,
+                )
 
     def test_step_share_curriculum_corrects_for_unequal_episode_lengths(self):
         weights = np.asarray([0.35, 0.65], dtype=np.float64)
@@ -3030,6 +5958,22 @@ class RuntimeContractTest(unittest.TestCase):
         self.assertLess(abs(float(actual[0]) - 0.35), 0.04)
         self.assertLess(abs(float(actual[1]) - 0.65), 0.04)
         self.assertGreater(selections.count(0), 1)
+        checkpoint_only_weights = np.asarray(
+            [1.0, 0.0], dtype=np.float64
+        )
+        checkpoint_only_counts = np.zeros(2, dtype=np.int64)
+        self.assertEqual(
+            {
+                select_curriculum_index(
+                    checkpoint_only_weights,
+                    checkpoint_only_counts,
+                    rng,
+                    "step-share",
+                )
+                for _ in range(20)
+            },
+            {0},
+        )
         with self.assertRaisesRegex(RuntimeError, "Unsupported curriculum sampling"):
             select_curriculum_index(weights, completed, rng, "unknown")
 
@@ -3191,6 +6135,10 @@ class RuntimeContractTest(unittest.TestCase):
             probe = metrics["deterministicMissionProbe"]
             self.assertEqual(probe["actionMode"], "deterministic-actor-mean")
             self.assertFalse(probe["trainingBudgetCharged"])
+            self.assertEqual(
+                metrics["deterministicFinalProbeSource"],
+                "selected-checkpoint-reuse",
+            )
             self.assertEqual(len(probe["episodes"]), 2)
             self.assertEqual(
                 {

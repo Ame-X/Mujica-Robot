@@ -1,0 +1,94 @@
+{
+  "version": 2,
+  "id": "solo12-hybrid-residual",
+  "name": "Solo12 trajectory-teacher hybrid residual policy",
+  "assembly": "solo12-informed",
+  "trainer": "solo12-hybrid-residual-ppo",
+  "priorController": "solo12-command-crawl",
+  "curriculumSampling": "step-share",
+  "curriculum": [
+    {
+      "id": "forward-robustness",
+      "role": "skill",
+      "task": "solo12-forward-walk",
+      "scenarios": [
+        "nominal",
+        "solo12-walk-degraded",
+        "solo12-walk-lateral-push"
+      ],
+      "weight": 2
+    },
+    {
+      "id": "reverse-skill",
+      "role": "skill",
+      "task": "solo12-command-reverse",
+      "scenarios": ["nominal"],
+      "weight": 1
+    },
+    {
+      "id": "lateral-skill",
+      "role": "skill",
+      "task": "solo12-command-lateral",
+      "scenarios": ["nominal"],
+      "weight": 1
+    },
+    {
+      "id": "yaw-skill",
+      "role": "skill",
+      "task": "solo12-command-yaw",
+      "scenarios": ["nominal"],
+      "weight": 1
+    },
+    {
+      "id": "integrated-tour",
+      "role": "mission",
+      "task": "solo12-command-tour",
+      "scenarios": [
+        "nominal",
+        "solo12-command-delay",
+        "solo12-command-disturbance"
+      ],
+      "weight": 2
+    },
+    {
+      "id": "disturbance-balance",
+      "role": "skill",
+      "task": "solo12-disturbance-stand",
+      "scenarios": [
+        "solo12-push-forward",
+        "solo12-push-backward",
+        "solo12-push-left",
+        "solo12-push-right",
+        "solo12-payload-push",
+        "solo12-low-friction-push",
+        "solo12-delayed-noisy-push"
+      ],
+      "weight": 3
+    }
+  ],
+  "promotionBenchmark": "solo12-command-foundation",
+  "totalSteps": 32768,
+  "rolloutSteps": 1024,
+  "epochs": 3,
+  "minibatchSize": 128,
+  "learningRate": 0.00015,
+  "gamma": 0.995,
+  "gaeLambda": 0.97,
+  "clipRatio": 0.15,
+  "entropyCoefficient": 0.0002,
+  "residualScale": 0.08,
+  "residualPenalty": 0.2,
+  "qualityReward": {
+    "jointAcceleration": 0.015,
+    "bodyAngularAcceleration": 0.03,
+    "actionSlew": 0.03,
+    "actuatorSaturation": 0.1,
+    "footSlip": 0.2,
+    "footImpact": 0.08
+  },
+  "missionReward": {
+    "commandProgress": 6,
+    "velocityTracking": 2,
+    "stopStability": 3
+  }
+}

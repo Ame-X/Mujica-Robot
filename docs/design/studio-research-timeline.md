@@ -21,9 +21,9 @@ A Research Timeline snapshot contains:
 - the accepted and candidate Run projections for each entry;
 - one verified MuJoCo replay for each distinct Run.
 
-The snapshot refers to copied replay frames by Run ID, but the visible
+The snapshot refers to linked WebGL replay scenes by Run ID, but the visible
 interaction is organized by Session and iteration sequence. Multiple
-iterations may reuse the same accepted Run; its replay is rendered and copied
+iterations may reuse the same accepted Run; its replay is rendered and linked
 only once.
 
 ## Selection behavior
@@ -34,8 +34,10 @@ fragment. Reloading the static snapshot reconstructs both replay sides from
 embedded verified data; it does not call a server or evaluate code.
 
 Iterations without a Review remain useful for score and gate history, but are
-marked `metrics only`. Studio does not guess which benchmark Run would have
-been the correct visual witness for legacy experiments.
+marked `metrics only`. Studio does not guess which Benchmark Run would have
+been the correct visual witness for legacy experiments. A screened REVERT may
+carry one exact `non-promoting-screening` witness from its evaluated prefix;
+Studio labels that scope and never presents it as complete-Judge evidence.
 
 ## Human and Agent parity
 

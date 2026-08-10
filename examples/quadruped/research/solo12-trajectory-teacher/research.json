@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "id": "solo12-trajectory-teacher",
+  "name": "Solo12 contact-feasible trajectory teacher research",
+  "program": "research/solo12-trajectory-teacher/program.md",
+  "benchmark": "solo12-command-foundation",
+  "regressions": [
+    "solo12-disturbance-standing",
+    "solo12-readable-locomotion",
+    "solo12-locomotion-envelope",
+    "solo12-walk-push-resume",
+    "solo12-support-phase-impact-robustness"
+  ],
+  "screening": {
+    "cases": [
+      "stand",
+      "forward",
+      "tour"
+    ],
+    "policy": "reject-on-gate-regression"
+  },
+  "execution": {
+    "kind": "controller",
+    "assembly": "solo12-informed",
+    "controller": "solo12-command-crawl"
+  },
+  "editable": {
+    "paths": [
+      "controllers/solo12-command-crawl/**",
+      "robots/solo12-informed/model.xml"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 3,
+    "maxWallClockSeconds": 1200
+  },
+  "minimumImprovement": 0.01,
+  "promotion": "robot-revision"
+}

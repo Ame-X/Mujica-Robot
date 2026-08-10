@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "id": "solo12-wbc-balance-reflex",
+  "name": "Solo12 WBC-space disturbance reflex research",
+  "program": "research/solo12-wbc-balance-reflex/program.md",
+  "benchmark": "solo12-disturbance-standing",
+  "regressions": [
+    "solo12-command-foundation",
+    "solo12-readable-locomotion"
+  ],
+  "screening": {
+    "cases": [
+      "push-left",
+      "push-right"
+    ],
+    "policy": "reject-on-gate-regression"
+  },
+  "execution": {
+    "kind": "controller",
+    "assembly": "solo12-informed",
+    "controller": "solo12-command-crawl"
+  },
+  "editable": {
+    "paths": [
+      "controllers/solo12-command-crawl/controller.json"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 3,
+    "maxWallClockSeconds": 1200
+  },
+  "minimumImprovement": 0.01,
+  "promotion": "robot-revision"
+}

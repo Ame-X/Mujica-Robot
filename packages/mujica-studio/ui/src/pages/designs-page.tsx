@@ -25,6 +25,7 @@ export function DesignsPage({ manifest }: { manifest: StudioRouteManifest }): Re
   if (!data) return <RouteLoading />;
 
   const study = data.currentDesignStudy?.result;
+  const series = data.currentDesignSeries?.result;
   const studyCandidates = Array.isArray(study?.candidates) ? study.candidates : [];
   const revisions = [...data.revisions].reverse();
 
@@ -88,6 +89,42 @@ export function DesignsPage({ manifest }: { manifest: StudioRouteManifest }): Re
               );
             })}
           </div>
+        </section>
+      ) : null}
+
+      {series ? (
+        <section className="mb-8">
+          <div className="mb-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-200/65">Current Experiment Series</p>
+            <h2 className="mt-2 font-display text-2xl font-semibold text-white">Retained mechanism and exhausted routes</h2>
+          </div>
+          <Card className="border-amber-300/15">
+            <CardHeader>
+              <div className="flex flex-wrap gap-2">
+                <Badge variant="success">retain {text(series.retainedProbe)}</Badge>
+                <Badge variant="warning">{text(series.route?.nextDevelopmentEmphasis)} → {text(series.route?.nextSurface)}</Badge>
+                <Badge variant="secondary">{series.sourceClosureComplete ? "source-frozen" : "legacy result-only"}</Badge>
+              </div>
+              <CardTitle>{text(series.name, text(series.definition))}</CardTitle>
+              <CardDescription>{text(series.route?.rationale)}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="grid gap-3 md:grid-cols-2">
+                {(Array.isArray(series.experiments) ? series.experiments : []).map((experiment: Record<string, any>) => (
+                  <div key={text(experiment.probe)} className="rounded-lg bg-white/[0.035] p-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={experiment.disposition === "retain" ? "success" : "destructive"}>
+                        {text(experiment.disposition)}
+                      </Badge>
+                      <span className="font-mono text-[10px] text-slate-500">{text(experiment.interventionClass)}</span>
+                    </div>
+                    <div className="mt-2 font-mono text-xs text-slate-300">{text(experiment.probe)}</div>
+                    <p className="mt-2 text-xs leading-5 text-slate-500">{text(experiment.hypothesis)}</p>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
         </section>
       ) : null}
 

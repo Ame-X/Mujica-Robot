@@ -9,11 +9,11 @@
     "study": "prior-art-study.json"
   },
   "defaults": {
-    "assembly": "resilient-command-conditioned-history-3dof",
-    "controller": "behavior-supervisor",
-    "task": "integrated-resilience-mission",
-    "scenario": "mission-impact-left",
-    "objective": "integrated-resilience-mission",
-    "benchmark": "integrated-resilience-mission"
+    "assembly": "solo12-informed",
+    "controller": "solo12-running-analytic",
+    "task": "solo12-robust-speed-mission",
+    "scenario": "solo12-envelope-lateral-impact",
+    "objective": "solo12-robust-speed-mission",
+    "benchmark": "solo12-support-phase-impact-robustness"
   }
 }

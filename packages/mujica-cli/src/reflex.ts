@@ -19,7 +19,7 @@ import {
 import { success } from "./contract";
 import { requireBenchmarkLock } from "./commands";
 import {
-  harnessSourceHash,
+  evaluatorSourceHash,
   invokeRuntime,
   runtimeCompiled,
   runtimeSourceHash,
@@ -196,9 +196,9 @@ export async function reflexSearchCommand(
       };
     })
   );
-  const [sourceHash, harnessHash] = await Promise.all([
+  const [sourceHash, evaluatorHash] = await Promise.all([
     runtimeSourceHash(),
-    harnessSourceHash(),
+    evaluatorSourceHash(),
   ]);
   const search = {
     samples,
@@ -213,7 +213,7 @@ export async function reflexSearchCommand(
   const runtimeResult = await invokeRuntime("search-reflex", {
     runtimeVersion,
     runtimeSourceHash: sourceHash,
-    harnessSourceHash: harnessHash,
+    evaluatorSourceHash: evaluatorHash,
     projectDir: project.rootDir,
     modelPath: assembly.modelPath,
     compiled: runtimeCompiled(assembly),
@@ -305,7 +305,7 @@ export async function reflexSearchCommand(
     provenance: {
       runtimeVersion,
       runtimeSourceHash: sourceHash,
-      harnessSourceHash: harnessHash,
+      evaluatorSourceHash: evaluatorHash,
     },
   };
   const evaluationHash = hashJson(evaluation);

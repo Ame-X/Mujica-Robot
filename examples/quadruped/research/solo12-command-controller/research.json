@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "id": "solo12-command-controller",
+  "name": "Solo12 phase-honest command Controller research",
+  "program": "research/solo12-command-controller/program.md",
+  "benchmark": "solo12-command-foundation",
+  "regressions": [
+    "solo12-disturbance-standing",
+    "solo12-readable-locomotion",
+    "solo12-locomotion-envelope",
+    "solo12-walk-push-resume",
+    "solo12-support-phase-impact-robustness"
+  ],
+  "screening": {
+    "cases": [
+      "stand",
+      "forward",
+      "tour"
+    ],
+    "policy": "reject-on-gate-regression"
+  },
+  "execution": {
+    "kind": "controller",
+    "assembly": "solo12-informed",
+    "controller": "solo12-command-crawl"
+  },
+  "editable": {
+    "paths": [
+      "controllers/solo12-command-crawl/**"
+    ]
+  },
+  "budget": {
+    "maxExperiments": 3,
+    "maxWallClockSeconds": 900
+  },
+  "minimumImprovement": 0.01,
+  "promotion": "robot-revision"
+}

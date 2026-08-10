@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "id": "solo12-envelope-loaded-impact",
+  "name": "Loaded and delayed plant with a 16 N backward impact during measured fast-trot support",
+  "friction": 0.75,
+  "payloadKg": 0.15,
+  "externalPush": {
+    "trigger": {
+      "kind": "measured-support",
+      "notBeforeSeconds": 6.24,
+      "timeoutSeconds": 0.5,
+      "minimumSupportingFeet": 2,
+      "contactForceThresholdNewton": 1,
+      "minimumTotalForceNewton": 10,
+      "minimumDwellSeconds": 0.01
+    },
+    "durationSeconds": 0.1,
+    "forceNewton": 16,
+    "directionXY": [-1, 0]
+  },
+  "observationNoiseStd": 0.0005,
+  "actuatorDelaySteps": 1,
+  "initialJointPositionNoiseStd": 0.008,
+  "initialJointVelocityNoiseStd": 0.02
+}

@@ -1,0 +1,68 @@
+{
+  "version": 3,
+  "id": "solo12-airborne-contact-training",
+  "name": "Focused Solo12 launch, running contact, deceleration, and stop training",
+  "durationSeconds": 13,
+  "controlHz": 1000,
+  "motionCommandSchedule": [
+    {
+      "atSeconds": 0,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 1,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.12, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 2.5,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.2, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 4,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.28, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 6,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.18, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 8.5,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0.08, 0],
+        "yawRateRadPerSec": 0
+      }
+    },
+    {
+      "atSeconds": 10.5,
+      "command": {
+        "frame": "world",
+        "linearVelocityMps": [0, 0],
+        "yawRateRadPerSec": 0
+      }
+    }
+  ],
+  "healthyHeight": [0.12, 0.35],
+  "terminateOnFall": true,
+  "compatibleAssemblies": ["solo12-informed"]
+}

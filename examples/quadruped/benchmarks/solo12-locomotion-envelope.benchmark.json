@@ -1,0 +1,61 @@
+{
+  "version": 2,
+  "id": "solo12-locomotion-envelope",
+  "name": "Solo12 unified start, accelerate, decelerate, and stop suite",
+  "kind": "mission-suite",
+  "resetPolicy": "between-cases",
+  "requiredCapabilities": [
+    "controlled-start",
+    "speed-conditioned-locomotion",
+    "acceleration",
+    "deceleration",
+    "controlled-stop"
+  ],
+  "objective": "solo12-locomotion-envelope",
+  "baseline": {
+    "assembly": "solo12-informed",
+    "controller": "solo12-command-crawl"
+  },
+  "compatibleAssemblies": ["solo12-informed"],
+  "cases": [
+    {
+      "id": "nominal-envelope",
+      "task": "solo12-locomotion-envelope",
+      "scenario": "nominal",
+      "seed": 3101,
+      "weight": 2,
+      "requiredCapabilities": [
+        "controlled-start",
+        "speed-conditioned-locomotion",
+        "acceleration",
+        "deceleration",
+        "controlled-stop"
+      ]
+    },
+    {
+      "id": "perturbed-reset-envelope",
+      "task": "solo12-locomotion-envelope",
+      "scenario": "solo12-walk-reset",
+      "seed": 3102,
+      "weight": 1,
+      "requiredCapabilities": [
+        "controlled-start",
+        "speed-conditioned-locomotion",
+        "controlled-stop"
+      ]
+    },
+    {
+      "id": "degraded-envelope",
+      "task": "solo12-locomotion-envelope",
+      "scenario": "solo12-walk-degraded",
+      "seed": 3103,
+      "weight": 1.5,
+      "requiredCapabilities": [
+        "speed-conditioned-locomotion",
+        "acceleration",
+        "deceleration",
+        "controlled-stop"
+      ]
+    }
+  ]
+}

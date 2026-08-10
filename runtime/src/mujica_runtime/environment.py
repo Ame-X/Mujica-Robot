@@ -22,6 +22,45 @@ def motion_command_vector(command: dict[str, Any]) -> np.ndarray:
     return np.asarray([*command["linearVelocityMps"], command["yawRateRadPerSec"]], dtype=np.float64)
 
 
+def resolved_transient_measurement(
+    task: dict[str, Any],
+    objective: dict[str, Any] | None,
+) -> dict[str, float | int]:
+    """Resolve the shared Judge/Training command-transition measurement grid."""
+    measurement = (objective or {}).get(
+        "transientMeasurement",
+        {
+            "planarToleranceMps": 0.12,
+            "yawRateToleranceRadPerSec": 0.25,
+            "averagingSeconds": 0.2,
+            "holdSeconds": 0.2,
+        },
+    )
+    control_hz = float(task["controlHz"])
+    hold_seconds = float(measurement["holdSeconds"])
+    averaging_seconds = float(
+        measurement.get("averagingSeconds", hold_seconds)
+    )
+    averaging_steps = max(
+        1,
+        int(np.ceil(averaging_seconds * control_hz - 1e-12)),
+    )
+    hold_steps = max(
+        1,
+        int(np.ceil(hold_seconds * control_hz - 1e-12)),
+    )
+    return {
+        "planarToleranceMps": float(measurement["planarToleranceMps"]),
+        "yawRateToleranceRadPerSec": float(
+            measurement["yawRateToleranceRadPerSec"]
+        ),
+        "averagingSteps": averaging_steps,
+        "holdSteps": hold_steps,
+        "averagingSeconds": averaging_steps / control_hz,
+        "holdSeconds": hold_steps / control_hz,
+    }
+
+
 def compile_motion_command_schedule(task: dict[str, Any]) -> list[dict[str, Any]]:
     if int(task["version"]) in (2, 4):
         return [{"atStep": 0, "atSeconds": 0.0, "command": motion_command_vector(task["motionCommand"])}]
@@ -36,6 +75,23 @@ def compile_motion_command_schedule(task: dict[str, Any]) -> list[dict[str, Any]
             raise RuntimeError(f"Motion command boundary {segment['atSeconds']} does not align to the control grid")
         schedule.append({"atStep": step, "atSeconds": float(segment["atSeconds"]), "command": motion_command_vector(segment["command"])})
     return schedule
+
+
+def controller_motion_reference(
+    telemetry: dict[str, Any] | None,
+) -> np.ndarray | None:
+    """Resolve the Program's governed reference without accepting loose shapes."""
+    if telemetry is None or "governedMotionReference" not in telemetry:
+        return None
+    reference = np.asarray(
+        telemetry["governedMotionReference"],
+        dtype=np.float64,
+    ).reshape(-1)
+    if reference.shape != (3,) or not np.all(np.isfinite(reference)):
+        raise RuntimeError(
+            "Controller governedMotionReference must contain three finite values"
+        )
+    return reference
 
 
 def active_mission_phase(task: dict[str, Any], time_seconds: float) -> dict[str, Any] | None:
@@ -138,6 +194,11 @@ class RobotEnvironment:
         self.model = mujoco.MjModel.from_xml_path(str(model_path))
         self.data = mujoco.MjData(self.model)
         self.compiled = compiled
+        self.geometry_distance_sources: dict[
+            str, list[tuple[int, int]]
+        ] = {}
+        self.geometry_distance_channels: dict[str, str] = {}
+        self._compile_geometry_distance_sources()
         self.morphology = dict(compiled.get("morphology", {}))
         self.contact_points = list(self.morphology.get("contactPoints", []))
         self.base_body_name = str(self.morphology.get("baseBody", "torso"))
@@ -176,17 +237,83 @@ class RobotEnvironment:
                 dtype=np.float64,
             )
             direction = rotation @ direction
+            authored_trigger = push.get("trigger")
+            if authored_trigger is None:
+                trigger = {
+                    "kind": "time",
+                    "timeSeconds": max(
+                        0.0,
+                        float(push["timeSeconds"])
+                        + float(
+                            self.domain_sample.get(
+                                "pushTimeOffsetSeconds",
+                                0.0,
+                            )
+                        ),
+                    ),
+                }
+            else:
+                trigger = dict(authored_trigger)
+                if trigger["kind"] == "time":
+                    trigger["timeSeconds"] = max(
+                        0.0,
+                        float(trigger["timeSeconds"])
+                        + float(
+                            self.domain_sample.get(
+                                "pushTimeOffsetSeconds",
+                                0.0,
+                            )
+                        ),
+                    )
+                elif trigger["kind"] == "measured-support":
+                    trigger["notBeforeSeconds"] = max(
+                        0.0,
+                        float(trigger["notBeforeSeconds"])
+                        + float(
+                            self.domain_sample.get(
+                                "pushTimeOffsetSeconds",
+                                0.0,
+                            )
+                        ),
+                    )
+                    if (
+                        not self.contact_points
+                        or any(
+                            "sensor" not in point
+                            for point in self.contact_points
+                        )
+                    ):
+                        raise RuntimeError(
+                            "Measured-support external push requires "
+                            "sensor-backed compiled contact points"
+                        )
+                    if int(trigger["minimumSupportingFeet"]) > len(
+                        self.contact_points
+                    ):
+                        raise RuntimeError(
+                            "Measured-support external push requires "
+                            f"{trigger['minimumSupportingFeet']} supporting "
+                            f"feet, but the Assembly declares only "
+                            f"{len(self.contact_points)} contact points"
+                        )
+                else:
+                    raise RuntimeError(
+                        "Unsupported external push trigger "
+                        f"'{trigger['kind']}'"
+                    )
             self.external_push = {
-                "timeSeconds": max(
-                    0.0,
-                    float(push["timeSeconds"])
-                    + float(self.domain_sample.get("pushTimeOffsetSeconds", 0.0)),
-                ),
+                "trigger": trigger,
                 "durationSeconds": float(push["durationSeconds"]),
                 "forceNewton": force_newton
                 * float(self.domain_sample.get("pushForceScale", 1.0)),
                 "directionXY": direction.tolist(),
             }
+            if trigger["kind"] == "time":
+                # Keep this derived field while Runtime consumers migrate from
+                # Scenario v2. It is never authoritative for state triggers.
+                self.external_push["timeSeconds"] = float(
+                    trigger["timeSeconds"]
+                )
         self.rng = np.random.default_rng(seed)
         self.sensor_history_rng = np.random.default_rng(seed + 30_000_000)
         self.seed = seed
@@ -219,11 +346,17 @@ class RobotEnvironment:
         self.recovery_deadline_expired_at_seconds: float | None = None
         self.mission_phase_timeout_count = 0
         self.push_started = False
+        self.external_push_started_at_seconds: float | None = None
+        self.external_push_trigger_qualifying_since_seconds: float | None = None
+        self.external_push_trigger_timed_out = False
+        self.external_push_trigger_state: dict[str, Any] | None = None
         if int(task["version"]) == 8 and episode_end_phase is not None:
             phase_ids = [str(phase["id"]) for phase in task["missionPhases"]]
             if episode_end_phase not in phase_ids:
                 raise RuntimeError(f"Mission prefix names unknown phase '{episode_end_phase}'")
         self.previous_action = np.zeros(self.model.nu, dtype=np.float64)
+        self.previous_joint_acceleration: np.ndarray | None = None
+        self.previous_body_angular_acceleration: np.ndarray | None = None
         self.last_commanded_action = np.zeros(self.model.nu, dtype=np.float64)
         self.last_applied_action = np.zeros(self.model.nu, dtype=np.float64)
         self.command_history = deque([np.zeros(self.model.nu, dtype=np.float64) for _ in range(4)], maxlen=4)
@@ -234,8 +367,82 @@ class RobotEnvironment:
         self.recovery_evaluation_active = False
         self.recovery_triggered = False
         self.recovery_stable_steps = 0
+        self.recovery_measurement_version = 0
+        self.recovery_measurement_cache_version = -1
+        self.recovery_measurement_cache: dict[str, Any] | None = None
+        self.recovery_measurement_history = deque(
+            maxlen=self._recovery_measurement_window_steps()
+        )
         self.events: list[dict[str, Any]] = []
         self._configure_scenario()
+
+    def _compile_geometry_distance_sources(self) -> None:
+        prefix = "geometry-distance-list:"
+        for channel in self.compiled["observationContract"]["channels"]:
+            source = str(channel["source"])
+            if not source.startswith(prefix):
+                continue
+            pairs: list[tuple[int, int]] = []
+            pair_specs = source[len(prefix) :].split(",")
+            if not pair_specs or any("|" not in spec for spec in pair_specs):
+                raise RuntimeError(
+                    f"Observation source '{source}' must contain "
+                    "comma-separated 'geom-a|geom-b' pairs"
+                )
+            for pair_spec in pair_specs:
+                first_name, second_name = pair_spec.split("|", 1)
+                first_id = mujoco.mj_name2id(
+                    self.model, mujoco.mjtObj.mjOBJ_GEOM, first_name
+                )
+                second_id = mujoco.mj_name2id(
+                    self.model, mujoco.mjtObj.mjOBJ_GEOM, second_name
+                )
+                if first_id < 0 or second_id < 0:
+                    missing = first_name if first_id < 0 else second_name
+                    raise RuntimeError(
+                        "Geometry-distance Observation references unknown "
+                        f"geometry '{missing}'"
+                    )
+                pairs.append((first_id, second_id))
+            if len(pairs) != int(channel["size"]):
+                raise RuntimeError(
+                    f"Observation '{channel['name']}' expected "
+                    f"{channel['size']} geometry pairs, got {len(pairs)}"
+                )
+            self.geometry_distance_sources[source] = pairs
+            self.geometry_distance_channels[str(channel["name"])] = source
+
+    def geometry_distance_values(self, source: str) -> np.ndarray:
+        pairs = self.geometry_distance_sources.get(source)
+        if pairs is None:
+            raise RuntimeError(
+                f"Unknown compiled geometry-distance source '{source}'"
+            )
+        fromto = np.zeros(6, dtype=np.float64)
+        return np.asarray(
+            [
+                mujoco.mj_geomDistance(
+                    self.model,
+                    self.data,
+                    first_id,
+                    second_id,
+                    1.0,
+                    fromto,
+                )
+                for first_id, second_id in pairs
+            ],
+            dtype=np.float64,
+        )
+
+    def exact_geometry_distance_observation(
+        self, channel_name: str
+    ) -> np.ndarray | None:
+        source = self.geometry_distance_channels.get(channel_name)
+        return (
+            None
+            if source is None
+            else self.geometry_distance_values(source)
+        )
 
     def _configure_scenario(self) -> None:
         self.model.body_mass[:] *= self.body_mass_scale
@@ -282,9 +489,15 @@ class RobotEnvironment:
         self.recovery_deadline_expired_at_seconds = None
         self.mission_phase_timeout_count = 0
         self.push_started = False
+        self.external_push_started_at_seconds = None
+        self.external_push_trigger_qualifying_since_seconds = None
+        self.external_push_trigger_timed_out = False
+        self.external_push_trigger_state = None
         initial_phase = self.mission_phase()
         self.active_phase_id = str(initial_phase["id"]) if initial_phase is not None else None
         self.previous_action.fill(0)
+        self.previous_joint_acceleration = None
+        self.previous_body_angular_acceleration = None
         self.last_commanded_action.fill(0)
         self.last_applied_action.fill(0)
         self.command_history = deque([np.zeros(self.model.nu, dtype=np.float64) for _ in range(4)], maxlen=4)
@@ -303,6 +516,13 @@ class RobotEnvironment:
         self.recovery_evaluation_active = False
         self.recovery_triggered = False
         self.recovery_stable_steps = 0
+        self.recovery_measurement_version = 0
+        self.recovery_measurement_cache_version = -1
+        self.recovery_measurement_cache = None
+        self.recovery_measurement_history = deque(
+            maxlen=self._recovery_measurement_window_steps()
+        )
+        self._append_recovery_measurement()
         initial_command = self.motion_command(0)
         self.events = [{
             "type": "episode.reset", "time": 0.0, "seed": self.seed, "scenario": self.scenario["id"], "motionCommand": initial_command.tolist(),
@@ -354,18 +574,132 @@ class RobotEnvironment:
             active = segment["command"]
         return np.asarray(active, dtype=np.float64).copy()
 
+    def _recovery_measurement_window_steps(self) -> int:
+        target = self.task.get("recoveryTarget")
+        if target is None or "measurementWindowSeconds" not in target:
+            return 1
+        return max(
+            1,
+            round(float(target["measurementWindowSeconds"]) / self.control_dt),
+        )
+
+    def _current_recovery_measurement(self) -> dict[str, Any]:
+        return {
+            "height": float(self.data.qpos[2]),
+            "tilt": self.body_tilt(),
+            "linearVelocity": np.asarray(
+                self.data.qvel[:3],
+                dtype=np.float64,
+            ).copy(),
+            "angularVelocity": np.asarray(
+                self.data.qvel[3:6],
+                dtype=np.float64,
+            ).copy(),
+            "measuredMotion": np.asarray(
+                [self.data.qvel[0], self.data.qvel[1], self.data.qvel[5]],
+                dtype=np.float64,
+            ),
+            "motionCommand": self.motion_command().copy(),
+        }
+
+    def _append_recovery_measurement(self) -> None:
+        self.recovery_measurement_history.append(
+            self._current_recovery_measurement()
+        )
+        self.recovery_measurement_version += 1
+        self.recovery_measurement_cache = None
+
+    def _recovery_measurement(self) -> dict[str, Any] | None:
+        target = self.task.get("recoveryTarget")
+        if target is None:
+            return None
+        if "measurementWindowSeconds" not in target:
+            return self._current_recovery_measurement()
+        required_steps = self._recovery_measurement_window_steps()
+        if len(self.recovery_measurement_history) < required_steps:
+            return None
+        if (
+            self.recovery_measurement_cache_version
+            == self.recovery_measurement_version
+            and self.recovery_measurement_cache is not None
+        ):
+            return self.recovery_measurement_cache
+        samples = list(self.recovery_measurement_history)
+        measurement = {
+            # Height and tilt remain hard safety envelopes over the whole
+            # window. Velocity and tracking use causal vector means so a
+            # periodic gait is not judged as if it were a stationary stand.
+            "height": min(float(sample["height"]) for sample in samples),
+            "tilt": max(float(sample["tilt"]) for sample in samples),
+            "linearVelocity": np.mean(
+                np.asarray(
+                    [sample["linearVelocity"] for sample in samples],
+                    dtype=np.float64,
+                ),
+                axis=0,
+            ),
+            "angularVelocity": np.mean(
+                np.asarray(
+                    [sample["angularVelocity"] for sample in samples],
+                    dtype=np.float64,
+                ),
+                axis=0,
+            ),
+            "measuredMotion": np.mean(
+                np.asarray(
+                    [sample["measuredMotion"] for sample in samples],
+                    dtype=np.float64,
+                ),
+                axis=0,
+            ),
+            "motionCommand": np.mean(
+                np.asarray(
+                    [sample["motionCommand"] for sample in samples],
+                    dtype=np.float64,
+                ),
+                axis=0,
+            ),
+        }
+        self.recovery_measurement_cache = measurement
+        self.recovery_measurement_cache_version = (
+            self.recovery_measurement_version
+        )
+        return measurement
+
     def recovery_target_satisfied(self) -> bool:
         target = self.task.get("recoveryTarget")
         if target is None:
             return False
-        quaternion = np.asarray(self.data.qpos[3:7], dtype=np.float64)
-        _, x, y, _ = quaternion
-        body_tilt = float(np.arccos(np.clip(1.0 - 2.0 * (x * x + y * y), -1.0, 1.0)))
+        measurement = self._recovery_measurement()
+        if measurement is None:
+            return False
+        body_tilt = float(measurement["tilt"])
+        command = np.asarray(measurement["motionCommand"], dtype=np.float64)
+        measured_motion = np.asarray(
+            measurement["measuredMotion"],
+            dtype=np.float64,
+        )
+        maximum_planar_tracking_error = target.get(
+            "maximumPlanarTrackingErrorMps"
+        )
+        maximum_yaw_tracking_error = target.get(
+            "maximumYawRateTrackingErrorRadPerSec"
+        )
         return bool(
-            float(self.data.qpos[2]) >= float(target["minimumBaseHeightM"])
+            float(measurement["height"]) >= float(target["minimumBaseHeightM"])
             and body_tilt <= float(target["maximumBodyTiltRad"])
-            and float(np.linalg.norm(self.data.qvel[:3])) <= float(target["maximumLinearSpeedMps"])
-            and float(np.linalg.norm(self.data.qvel[3:6])) <= float(target["maximumAngularSpeedRadPerSec"])
+            and float(np.linalg.norm(measurement["linearVelocity"])) <= float(target["maximumLinearSpeedMps"])
+            and float(np.linalg.norm(measurement["angularVelocity"])) <= float(target["maximumAngularSpeedRadPerSec"])
+            and (
+                maximum_planar_tracking_error is None
+                or float(np.linalg.norm(measured_motion[:2] - command[:2]))
+                <= float(maximum_planar_tracking_error)
+            )
+            and (
+                maximum_yaw_tracking_error is None
+                or abs(float(measured_motion[2] - command[2]))
+                <= float(maximum_yaw_tracking_error)
+            )
         )
 
     def recovery_target_progress(self) -> dict[str, float]:
@@ -379,10 +713,42 @@ class RobotEnvironment:
                 "angularSpeed": 0.0,
                 "combined": 0.0,
             }
-        height = float(self.data.qpos[2])
-        tilt = self.body_tilt()
-        linear_speed = float(np.linalg.norm(self.data.qvel[:3]))
-        angular_speed = float(np.linalg.norm(self.data.qvel[3:6]))
+        measurement = self._recovery_measurement()
+        if measurement is None:
+            return {
+                "height": 0.0,
+                "tilt": 0.0,
+                "linearSpeed": 0.0,
+                "angularSpeed": 0.0,
+                **(
+                    {"planarTracking": 0.0}
+                    if "maximumPlanarTrackingErrorMps" in target
+                    else {}
+                ),
+                **(
+                    {"yawTracking": 0.0}
+                    if "maximumYawRateTrackingErrorRadPerSec" in target
+                    else {}
+                ),
+                "measurementWindow": float(
+                    len(self.recovery_measurement_history)
+                    / self._recovery_measurement_window_steps()
+                ),
+                "combined": 0.0,
+            }
+        height = float(measurement["height"])
+        tilt = float(measurement["tilt"])
+        linear_speed = float(np.linalg.norm(measurement["linearVelocity"]))
+        angular_speed = float(np.linalg.norm(measurement["angularVelocity"]))
+        command = np.asarray(measurement["motionCommand"], dtype=np.float64)
+        measured_motion = np.asarray(
+            measurement["measuredMotion"],
+            dtype=np.float64,
+        )
+        planar_tracking_error = float(
+            np.linalg.norm(measured_motion[:2] - command[:2])
+        )
+        yaw_tracking_error = abs(float(measured_motion[2] - command[2]))
         minimum_height = float(target["minimumBaseHeightM"])
         maximum_tilt = float(target["maximumBodyTiltRad"])
         maximum_linear_speed = float(target["maximumLinearSpeedMps"])
@@ -415,6 +781,35 @@ class RobotEnvironment:
                 )
             ),
         }
+        if "maximumPlanarTrackingErrorMps" in target:
+            maximum_planar_tracking_error = float(
+                target["maximumPlanarTrackingErrorMps"]
+            )
+            components["planarTracking"] = float(
+                np.exp(
+                    -max(
+                        0.0,
+                        planar_tracking_error
+                        - maximum_planar_tracking_error,
+                    )
+                    / max(maximum_planar_tracking_error, 0.05)
+                )
+            )
+        if "maximumYawRateTrackingErrorRadPerSec" in target:
+            maximum_yaw_tracking_error = float(
+                target["maximumYawRateTrackingErrorRadPerSec"]
+            )
+            components["yawTracking"] = float(
+                np.exp(
+                    -max(
+                        0.0,
+                        yaw_tracking_error - maximum_yaw_tracking_error,
+                    )
+                    / max(maximum_yaw_tracking_error, 0.05)
+                )
+            )
+        if "measurementWindowSeconds" in target:
+            components["measurementWindow"] = 1.0
         components["combined"] = float(
             np.prod(np.asarray(list(components.values()), dtype=np.float64))
             ** (1.0 / len(components))
@@ -438,12 +833,24 @@ class RobotEnvironment:
 
     def runtime_state(self) -> dict[str, float]:
         """Runtime-owned supervisor facts that do not expand the Policy input ABI."""
+        mission_phase = self.mission_phase()
+        mission_intent = (
+            None
+            if mission_phase is None
+            else mission_phase.get("intent")
+        )
         return {
             "recoveryTargetSatisfied": float(self.recovery_target_satisfied()),
             "recoveryStableProgress": self.recovery_stable_progress(),
             "recoveryStableLatched": float(self.recovery_stable_latched),
             "recoveryDeadlineExpired": float(
                 self.recovery_deadline_expired_latched
+            ),
+            "missionDisturbanceActive": float(
+                mission_intent == "disturbance"
+            ),
+            "missionRecoveryActive": float(
+                mission_intent == "recover"
             ),
         }
 
@@ -649,6 +1056,8 @@ class RobotEnvironment:
                 value = np.array([float(self.recovery_stable_latched)])
             elif source == "task:recovery-deadline-expired":
                 value = np.array([float(self.recovery_deadline_expired_latched)])
+            elif source.startswith("geometry-distance-list:"):
+                value = self.geometry_distance_values(source)
             elif source.startswith("sensor:"):
                 sensor_name = source.split(":", 1)[1]
                 sensor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SENSOR, sensor_name)
@@ -701,9 +1110,151 @@ class RobotEnvironment:
             values.append(float(self.data.sensordata[start]))
         return np.asarray(values, dtype=np.float64)
 
-    def step(self, action: np.ndarray) -> StepResult:
+    def _start_external_push(
+        self,
+        now: float,
+        evidence: dict[str, Any],
+    ) -> None:
+        self.external_push_started_at_seconds = now
+        self.external_push_trigger_state = {
+            **evidence,
+            "status": "triggered",
+            "triggeredAtSeconds": now,
+        }
+        self.events.append({
+            "type": "scenario.push-triggered",
+            "time": now,
+            "step": self.step_index,
+            "source": "scenario-external-push-trigger",
+            **self.external_push_trigger_state,
+        })
+
+    def _external_push_active(self, now: float) -> bool:
+        push = self.external_push
+        if push is None:
+            self.external_push_trigger_state = None
+            return False
+        trigger = push["trigger"]
+        if self.external_push_started_at_seconds is not None:
+            pushing = (
+                now
+                < self.external_push_started_at_seconds
+                + float(push["durationSeconds"])
+                - 1e-12
+            )
+            if not pushing:
+                self.external_push_trigger_state = {
+                    **(self.external_push_trigger_state or {}),
+                    "status": "complete",
+                    "triggeredAtSeconds": (
+                        self.external_push_started_at_seconds
+                    ),
+                }
+            return pushing
+        if self.external_push_trigger_timed_out:
+            return False
+        if trigger["kind"] == "time":
+            target = float(trigger["timeSeconds"])
+            evidence = {
+                "kind": "time",
+                "targetTimeSeconds": target,
+            }
+            if now + 1e-9 >= target:
+                self._start_external_push(now, evidence)
+                return True
+            self.external_push_trigger_state = {
+                **evidence,
+                "status": "waiting",
+            }
+            return False
+
+        not_before = float(trigger["notBeforeSeconds"])
+        deadline = not_before + float(trigger["timeoutSeconds"])
+        threshold = float(trigger["contactForceThresholdNewton"])
+        minimum_feet = int(trigger["minimumSupportingFeet"])
+        minimum_total_force = float(trigger["minimumTotalForceNewton"])
+        minimum_dwell = float(trigger["minimumDwellSeconds"])
+        forces = self.foot_contact_forces()
+        if forces is None:
+            raise RuntimeError(
+                "Measured-support external push could not read compiled "
+                "foot-contact force sensors"
+            )
+        supporting_feet = int(np.count_nonzero(forces > threshold))
+        total_force = float(np.sum(np.maximum(forces, 0.0)))
+        eligible = now + 1e-9 >= not_before
+        qualified = bool(
+            eligible
+            and supporting_feet >= minimum_feet
+            and total_force + 1e-9 >= minimum_total_force
+        )
+        if qualified:
+            if self.external_push_trigger_qualifying_since_seconds is None:
+                self.external_push_trigger_qualifying_since_seconds = now
+        else:
+            self.external_push_trigger_qualifying_since_seconds = None
+        qualifying_since = (
+            self.external_push_trigger_qualifying_since_seconds
+        )
+        qualified_dwell = (
+            0.0
+            if qualifying_since is None
+            else max(0.0, now - qualifying_since)
+        )
+        evidence = {
+            "kind": "measured-support",
+            "notBeforeSeconds": not_before,
+            "deadlineSeconds": deadline,
+            "minimumSupportingFeet": minimum_feet,
+            "contactForceThresholdNewton": threshold,
+            "minimumTotalForceNewton": minimum_total_force,
+            "minimumDwellSeconds": minimum_dwell,
+            "supportingFeet": supporting_feet,
+            "totalSupportForceNewton": total_force,
+            "footContactForceNewton": forces.tolist(),
+            "qualifying": qualified,
+            "qualifyingSinceSeconds": qualifying_since,
+            "qualifiedDwellSeconds": qualified_dwell,
+        }
+        if qualified and qualified_dwell + 1e-9 >= minimum_dwell:
+            self._start_external_push(now, evidence)
+            return True
+        if now + 1e-9 >= deadline:
+            self.external_push_trigger_timed_out = True
+            self.external_push_trigger_state = {
+                **evidence,
+                "status": "timed-out",
+            }
+            self.events.append({
+                "type": "scenario.push-trigger-timeout",
+                "time": now,
+                "step": self.step_index,
+                "source": "scenario-external-push-trigger",
+                **self.external_push_trigger_state,
+            })
+            return False
+        self.external_push_trigger_state = {
+            **evidence,
+            "status": "qualifying" if qualified else "waiting",
+        }
+        return False
+
+    def step(
+        self,
+        action: np.ndarray,
+        motion_reference: np.ndarray | None = None,
+    ) -> StepResult:
         command_step = self.step_index
-        target = self.motion_command(command_step)
+        motion_intent = self.motion_command(command_step)
+        target = (
+            motion_intent.copy()
+            if motion_reference is None
+            else np.asarray(motion_reference, dtype=np.float64).reshape(-1)
+        )
+        if target.shape != (3,) or not np.all(np.isfinite(target)):
+            raise RuntimeError(
+                "Controller motion reference must contain three finite values"
+            )
         mission_phase = self.mission_phase()
         mission_phase_id = str(mission_phase["id"]) if mission_phase is not None else None
         mission_phase_entered_step = self.mission_phase_entered_step
@@ -732,7 +1283,7 @@ class RobotEnvironment:
         pushing = False
         if push:
             now = self.step_index * self.control_dt
-            pushing = float(push["timeSeconds"]) <= now < float(push["timeSeconds"]) + float(push["durationSeconds"])
+            pushing = self._external_push_active(now)
             torso = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, self.base_body_name)
             if torso >= 0:
                 direction = np.asarray(push["directionXY"], dtype=np.float64)
@@ -741,6 +1292,7 @@ class RobotEnvironment:
                 )
         for _ in range(self.physics_steps): mujoco.mj_step(self.model, self.data)
         self.step_index += 1
+        self._append_recovery_measurement()
         for source, history in self.sensor_histories.items():
             history.append(self._sensor_history_sample(source.split(":", 1)[1]))
         height = float(self.data.qpos[2])
@@ -767,17 +1319,58 @@ class RobotEnvironment:
             lateral_displacement = float(np.linalg.norm(self.data.qpos[:2] - reference_xy))
             commanded_progress_delta = 0.0
         upright = float(1.0 - min(1.0, np.linalg.norm(self.data.qpos[4:6])))
-        energy = float(np.sum(np.abs(applied * self.data.qvel[6:])))
+        # Mechanical actuator power lives in transmission space, not in the
+        # vector of generalized joint velocities.  Those vectors only have the
+        # same length for fully actuated robots; passive joints (a spring waist,
+        # compliant toes, four-bars, and so on) make nv - 6 larger than nu.
+        energy = float(
+            np.sum(
+                np.abs(
+                    np.asarray(self.data.actuator_force, dtype=np.float64)
+                    * np.asarray(self.data.actuator_velocity, dtype=np.float64)
+                )
+            )
+        )
         smoothness = float(np.mean(np.square(applied - self.previous_action)))
         action_slew = np.abs(applied - self.previous_action) / self.control_dt
         control_low = np.asarray(self.compiled["actionLow"], dtype=np.float64)
         control_high = np.asarray(self.compiled["actionHigh"], dtype=np.float64)
         saturation_tolerance = 0.01 * np.maximum(np.abs(control_high - control_low), 1e-12)
         saturation_rate = float(np.mean(np.logical_or(applied <= control_low + saturation_tolerance, applied >= control_high - saturation_tolerance)))
-        joint_acceleration = np.abs(self.data.qvel[6:] - previous_joint_velocity) / self.control_dt
-        body_angular_acceleration = np.abs(self.data.qvel[3:6] - previous_body_angular_velocity) / self.control_dt
+        joint_acceleration = (
+            self.data.qvel[6:] - previous_joint_velocity
+        ) / self.control_dt
+        body_angular_acceleration = (
+            self.data.qvel[3:6] - previous_body_angular_velocity
+        ) / self.control_dt
+        joint_jerk_valid = self.previous_joint_acceleration is not None
+        body_angular_jerk_valid = (
+            self.previous_body_angular_acceleration is not None
+        )
+        joint_jerk = (
+            np.zeros_like(joint_acceleration)
+            if self.previous_joint_acceleration is None
+            else (
+                joint_acceleration - self.previous_joint_acceleration
+            )
+            / self.control_dt
+        )
+        body_angular_jerk = (
+            np.zeros_like(body_angular_acceleration)
+            if self.previous_body_angular_acceleration is None
+            else (
+                body_angular_acceleration
+                - self.previous_body_angular_acceleration
+            )
+            / self.control_dt
+        )
         current_foot_positions = self.foot_positions_world()
         current_foot_forces = self.foot_contact_forces()
+        foot_support_count = (
+            None
+            if current_foot_forces is None
+            else int(np.count_nonzero(current_foot_forces > 1.0))
+        )
         foot_slip_speeds: list[float] | None = None
         foot_contact_impacts: list[float] | None = None
         if previous_foot_positions is not None and previous_foot_forces is not None and current_foot_positions is not None and current_foot_forces is not None:
@@ -788,14 +1381,35 @@ class RobotEnvironment:
                 foot_slip_speeds.append(float(np.linalg.norm(current_foot_positions[foot_index, :2] - previous_foot_positions[foot_index, :2]) / self.control_dt) if planted else 0.0)
                 foot_contact_impacts.append(max(0.0, float(current_foot_forces[foot_index] - previous_foot_forces[foot_index]) / self.control_dt))
         quality = {
-            "jointAccelerationMeanAbsRadPerSec2": float(np.mean(joint_acceleration)),
-            "bodyAngularAccelerationMeanAbsRadPerSec2": float(np.mean(body_angular_acceleration)),
+            "jointAccelerationMeanAbsRadPerSec2": float(
+                np.mean(np.abs(joint_acceleration))
+            ),
+            "bodyAngularAccelerationMeanAbsRadPerSec2": float(
+                np.mean(np.abs(body_angular_acceleration))
+            ),
+            "jointJerkMeanAbsRadPerSec3": (
+                float(np.mean(np.abs(joint_jerk)))
+                if joint_jerk_valid
+                else 0.0
+            ),
+            "jointJerkValid": joint_jerk_valid,
+            "bodyAngularJerkMeanAbsRadPerSec3": (
+                float(np.mean(np.abs(body_angular_jerk)))
+                if body_angular_jerk_valid
+                else 0.0
+            ),
+            "bodyAngularJerkValid": body_angular_jerk_valid,
             "actionSlewMeanAbsPerSec": float(np.mean(action_slew)),
             "actuatorSaturationRate": saturation_rate,
             "footEvidenceAvailable": foot_slip_speeds is not None,
             "footSlipMeanMps": float(np.mean(foot_slip_speeds)) if foot_slip_speeds is not None else 0.0,
             "footContactImpactMeanNPerSec": float(np.mean(foot_contact_impacts)) if foot_contact_impacts is not None else 0.0,
         }
+        self_collision_margins = (
+            self.exact_geometry_distance_observation(
+                "self-collision-margin"
+            )
+        )
         velocity_reward = float(np.exp(-10.0 * velocity_error * velocity_error))
         if int(self.task["version"]) == 4:
             quaternion = self.data.qpos[3:7]
@@ -814,12 +1428,19 @@ class RobotEnvironment:
             or self.mission_prefix_completed
         )
         self.previous_action = applied.copy()
+        self.previous_joint_acceleration = joint_acceleration.copy()
+        self.previous_body_angular_acceleration = (
+            body_angular_acceleration.copy()
+        )
         self.previous_xy = self.data.qpos[:2].copy()
         return StepResult(self.observation(), float(reward), terminated, truncated, {
             "height": height, "healthy": healthy, "velocityError": velocity_error, "planarVelocityError": planar_velocity_error, "yawRateError": yaw_rate_error,
             "baseLinearSpeedMps": float(np.linalg.norm(self.data.qvel[:3])),
             "baseAngularSpeedRadPerSec": float(np.linalg.norm(self.data.qvel[3:6])),
-            "commandStep": command_step, "motionCommand": target.copy(), "measuredMotion": measured_motion.copy(),
+            "commandStep": command_step,
+            "motionCommand": motion_intent.copy(),
+            "motionReference": target.copy(),
+            "measuredMotion": measured_motion.copy(),
             "missionPhase": mission_phase_id, "missionIntent": mission_phase.get("intent") if mission_phase is not None else None,
             "missionPhaseEnteredAtSeconds": mission_phase_entered_step * self.control_dt if mission_phase is not None else None,
             "missionPhaseElapsedSeconds": (command_step - mission_phase_entered_step) * self.control_dt if mission_phase is not None else None,
@@ -841,6 +1462,29 @@ class RobotEnvironment:
             "recoveryRelapseEvent": recovery_relapse_event,
             "stepDisplacementXY": step_displacement_xy.copy(), "commandedProgressDeltaM": commanded_progress_delta,
             "normalizedProgressRate": normalized_progress_rate, "forwardVelocity": forward_velocity, "lateralDisplacement": lateral_displacement,
-            "upright": upright, "energy": energy, "smoothness": smoothness, "pushing": pushing,
+            "upright": upright, "bodyTiltRad": self.body_tilt(),
+            "energy": energy, "smoothness": smoothness, "pushing": pushing,
+            "externalPushStartedAtSeconds": (
+                self.external_push_started_at_seconds
+            ),
+            "externalPushTrigger": (
+                None
+                if self.external_push_trigger_state is None
+                else dict(self.external_push_trigger_state)
+            ),
+            "footSupportCount": foot_support_count,
+            "allFeetAirborne": (
+                None if foot_support_count is None else foot_support_count == 0
+            ),
             "commandedAction": action.copy(), "appliedAction": applied.copy(), "motionQuality": quality,
+            "selfCollisionMarginsM": (
+                None
+                if self_collision_margins is None
+                else self_collision_margins.copy()
+            ),
+            "minimumSelfCollisionMarginM": (
+                None
+                if self_collision_margins is None
+                else float(np.min(self_collision_margins))
+            ),
         })
