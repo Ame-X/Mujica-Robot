@@ -468,6 +468,16 @@ tests and small offline demonstrations, not as an experiment archive. Run
 `bun run check:artifacts` before committing, and never widen its allowlist or
 size budget merely to make a generated experiment pass.
 
+Every checked-in project must nevertheless have an explicit portable closure.
+`mujica.json` names `mujica-artifacts.json`; that lock must declare every frozen
+Policy referenced by a Controller or Authority Profile and each current Review
+and Work Order. An Artifact may be repository-resident or recoverable from one
+HTTPS content-addressed archive with locked byte length, archive SHA-256, and
+per-directory hash. A clean clone must pass source validation without local
+history, `mujica artifacts hydrate` must publish only verified directories
+atomically, and `validate --runtime-ready` must pass afterward. Never let an
+ignored local Artifact silently satisfy CI or a release claim.
+
 Do not materialize completed-Run playback as videos or raster frame sequences.
 Historical Studio replay is a bounded qpos-derived WebGL scene cache: MuJoCo
 derives geometry transforms from the frozen model, and the browser renders

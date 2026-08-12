@@ -1,7 +1,7 @@
 import { appendFile, cp, lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
-  assessProjectInception, assertProgramControllerCompatible, assertTaskApplicable, atomicDirectory, compareAssemblies, compileAssembly, confined, controllerSchema, domainProfileSchema, hashDirectory, hashJson, listAssemblyIds, listCalibrationIds, listComponentIds, listControllerIds, loadAssembly, loadBenchmark, loadCalibration, loadCandidate, loadComponent,
+  assessProjectInception, assertPortableClosure, assertProgramControllerCompatible, assertTaskApplicable, atomicDirectory, compareAssemblies, compileAssembly, confined, controllerSchema, domainProfileSchema, hashDirectory, hashJson, inspectPortableClosure, listAssemblyIds, listCalibrationIds, listComponentIds, listControllerIds, loadAssembly, loadBenchmark, loadCalibration, loadCandidate, loadComponent,
   listDesignExperimentSeriesIds, listDesignStudyIds, listDomainProfileIds, listDriverPackageIds, listHardwareCapturePlanIds, loadController, loadDesignExperimentSeries, loadDesignStudy, loadDevelopmentCharter, loadDomainProfile, loadDriverPackage, loadObjective, loadProject, loadResearch, loadScenario, loadTask, loadTrainer, loadTraining, loadTrainingResearch, programControllerInterfaceIssues, researchProposalSchema, sha256, stableJson, trainingSchema, validateProject, verifyCandidateChanges, writeJson,
   type BenchmarkDefinition, type CalibrationDefinition, type CompiledAssembly, type ControllerDefinition, type DesignExperimentSeriesDefinition, type DesignStudyDefinition, type ObjectiveGateId, type ProjectContext, type ResearchDefinition, type ResearchProposal, type ResearchReview, type TrainingDefinition, type TrainingResearchDefinition,
 } from "@mujica/core";
@@ -180,10 +180,12 @@ async function baseRequest(
 }
 // authority-source:evaluator-request:end
 
-export async function validateCommand(projectDir: string) {
-  const result = await validateProject(projectDir); const definitions = await validateProjectDefinitions(projectDir); const inception = await assessProjectInception(projectDir); const runtimeModels = [];
+export async function validateCommand(projectDir: string, options: { runtimeReady?: boolean } = {}) {
+  const result = await validateProject(projectDir); const inception = await assessProjectInception(projectDir); const closure = await inspectPortableClosure(projectDir); const runtimeModels = [];
+  assertPortableClosure(closure, options.runtimeReady ? "runtime-ready" : "portable");
   for (const assembly of result.assemblies) runtimeModels.push({ assembly: assembly.id, ...(await invokeRuntime("validate", { modelPath: assembly.modelPath, compiled: runtimeCompiled(assembly) })) });
-  return success("validate", { valid: true, project: result.project.manifest, inception, components: result.components, definitions, assemblies: result.assemblies.map((item) => ({ id: item.id, hash: item.assemblyHash, observationSize: item.observationContract.size, actionSize: item.actionContract.size })), runtimeModels }, result.project);
+  const definitions = await validateProjectDefinitions(projectDir, { requireRuntimeArtifacts: false });
+  return success("validate", { valid: true, validation: options.runtimeReady ? "runtime-ready" : "source", project: result.project.manifest, inception, closure, components: result.components, definitions, assemblies: result.assemblies.map((item) => ({ id: item.id, hash: item.assemblyHash, observationSize: item.observationContract.size, actionSize: item.actionContract.size })), runtimeModels }, result.project);
 }
 
 export async function inspectCommand(projectDir: string) {

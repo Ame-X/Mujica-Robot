@@ -248,8 +248,13 @@ async function policyArtifacts(projectRoot: string): Promise<Array<Record<string
     const observationContract = await read("observation-contract.json");
     const modelHash = sha256(await readFile(join(directory, "model.pt")));
     const trainingRunRoot = join(projectRoot, "training-runs", String(manifest.createdByTrainingRun));
-    const trainingRun = await readFile(join(trainingRunRoot, "manifest.json"), "utf8").then(JSON.parse);
-    const trainingResult = await readFile(join(trainingRunRoot, "result.json"), "utf8").then(JSON.parse);
+    const trainingManifestPath = join(trainingRunRoot, "manifest.json");
+    const trainingResultPath = join(trainingRunRoot, "result.json");
+    const hasTrainingManifest = await exists(trainingManifestPath);
+    const hasTrainingResult = await exists(trainingResultPath);
+    if (hasTrainingManifest !== hasTrainingResult) throw new Error(`Policy '${entry.name}' has a partial Training lineage`);
+    const trainingRun = hasTrainingManifest ? JSON.parse(await readFile(trainingManifestPath, "utf8")) : null;
+    const trainingResult = hasTrainingResult ? JSON.parse(await readFile(trainingResultPath, "utf8")) : null;
     const trainedPolicyId = manifest.derivedFromPolicy ?? manifest.id;
     const domainProfilePath = join(directory, "domain-profile.json");
     const domainProfile = await exists(domainProfilePath) ? JSON.parse(await readFile(domainProfilePath, "utf8")) : null;
@@ -260,11 +265,13 @@ async function policyArtifacts(projectRoot: string): Promise<Array<Record<string
       || manifest.modelHash !== modelHash
       || manifest.actionContractHash !== hashJson(actionContract)
       || manifest.observationContractHash !== hashJson(observationContract)
-      || trainingRun.id !== manifest.createdByTrainingRun
-      || trainingRun.policyId !== trainedPolicyId
-      || trainingRun.completed !== true
-      || trainingResult.policyId !== trainedPolicyId
-      || trainingResult.modelHash !== manifest.modelHash
+      || (trainingRun && (
+        trainingRun.id !== manifest.createdByTrainingRun
+        || trainingRun.policyId !== trainedPolicyId
+        || trainingRun.completed !== true
+        || trainingResult?.policyId !== trainedPolicyId
+        || trainingResult?.modelHash !== manifest.modelHash
+      ))
     ) throw new Error(`Policy '${entry.name}' failed immutable training lineage verification`);
     const sourceIdentityIssues = [
       ...(manifest.trainingHash !== hashJson(training) ? ["training-config-hash"] : []),
@@ -283,17 +290,20 @@ async function policyArtifacts(projectRoot: string): Promise<Array<Record<string
       .map(([name]) => name);
     values.push({
       ...manifest,
-      integrity: sourceIdentityIssues.length ? "LEGACY-SOURCE-HASH" : "VERIFIED",
+      integrity: sourceIdentityIssues.length
+        ? "LEGACY-SOURCE-HASH"
+        : trainingRun ? "VERIFIED" : "VERIFIED-POLICY-ONLY",
+      trainingLineageAvailable: trainingRun !== null,
       sourceIdentityIssues,
       training: {
         id: training.id,
-        runId: trainingRun.id,
+        runId: trainingRun?.id ?? manifest.createdByTrainingRun,
         seed: manifest.seed,
         budget: manifest.budget,
         totalSteps: metrics.totalSteps,
         episodes: metrics.episodes,
         finalMeanEpisodeReward: metrics.finalMeanEpisodeReward,
-        elapsedSeconds: trainingResult.elapsedSeconds,
+        elapsedSeconds: trainingResult?.elapsedSeconds ?? null,
         residualScale: training.residualScale ?? null,
         residualPenalty: training.residualPenalty ?? null,
         missionReward: training.missionReward ?? null,

@@ -30,6 +30,7 @@ export interface MujicaManifest {
   name: string;
   charter: string;
   morphology: string;
+  artifactLock: string;
   inception:
     | { kind: "prior-art-study"; study: string }
     | { kind: "demo-fixture"; purpose: string; promotionGate: "prior-art-study-required" };

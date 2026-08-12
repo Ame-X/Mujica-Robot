@@ -19,6 +19,7 @@ export const manifestSchema = z.object({
   version: z.literal(1), id: idSchema, name: z.string().min(1),
   charter: relativeFileSchema,
   morphology: relativeFileSchema,
+  artifactLock: relativeFileSchema,
   inception: z.discriminatedUnion("kind", [
     z.object({
       kind: z.literal("prior-art-study"),
@@ -32,6 +33,62 @@ export const manifestSchema = z.object({
   ]),
   defaults: z.object({ assembly: idSchema, controller: idSchema, task: idSchema, scenario: idSchema, objective: idSchema, benchmark: idSchema }).strict(),
 }).strict();
+
+export const portableArtifactKindSchema = z.enum([
+  "policy",
+  "development-review",
+  "development-work-order",
+]);
+
+const portableArtifactArchiveSchema = z.object({
+  id: idSchema,
+  url: z.string().url().refine((value) => new URL(value).protocol === "https:", "archive URL must use HTTPS"),
+  bytes: z.number().int().positive().max(512 * 1024 * 1024),
+  expandedBytes: z.number().int().positive().max(2 * 1024 * 1024 * 1024),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+
+const portableArtifactEntrySchema = z.object({
+  kind: portableArtifactKindSchema,
+  id: idSchema,
+  path: relativeFileSchema,
+  hash: z.string().regex(/^[a-f0-9]{64}$/),
+  source: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("repository") }).strict(),
+    z.object({ kind: z.literal("archive"), archive: idSchema }).strict(),
+  ]),
+}).strict();
+
+export const portableArtifactLockSchema = z.object({
+  version: z.literal(1),
+  kind: z.literal("mujica-portable-artifact-lock"),
+  project: idSchema,
+  archives: z.array(portableArtifactArchiveSchema),
+  artifacts: z.array(portableArtifactEntrySchema),
+}).strict().superRefine((lock, context) => {
+  const archives = new Set<string>();
+  for (const [index, archive] of lock.archives.entries()) {
+    if (archives.has(archive.id)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["archives", index, "id"], message: `duplicate archive '${archive.id}'` });
+    archives.add(archive.id);
+  }
+  const artifacts = new Set<string>();
+  const paths = new Set<string>();
+  const roots = {
+    policy: "policies",
+    "development-review": "development-reviews",
+    "development-work-order": "development-work-orders",
+  } as const;
+  for (const [index, artifact] of lock.artifacts.entries()) {
+    const key = `${artifact.kind}:${artifact.id}`;
+    if (artifacts.has(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["artifacts", index], message: `duplicate artifact '${key}'` });
+    artifacts.add(key);
+    if (paths.has(artifact.path)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["artifacts", index, "path"], message: `duplicate artifact path '${artifact.path}'` });
+    paths.add(artifact.path);
+    const expectedPath = `${roots[artifact.kind]}/${artifact.id}`;
+    if (artifact.path !== expectedPath) context.addIssue({ code: z.ZodIssueCode.custom, path: ["artifacts", index, "path"], message: `artifact path must be '${expectedPath}'` });
+    if (artifact.source.kind === "archive" && !archives.has(artifact.source.archive)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["artifacts", index, "source", "archive"], message: `unknown archive '${artifact.source.archive}'` });
+  }
+});
 
 export const workspaceSchema = z.object({ version: z.literal(1), name: z.string().min(1), projectsDirectory: relativeFileSchema, defaultProject: idSchema.nullable() }).strict();
 
@@ -2227,3 +2284,5 @@ export type DevelopmentWorkOrder = z.output<typeof developmentWorkOrderSchema>;
 export type HumanObservationDraft = z.output<typeof humanObservationDraftSchema>;
 export type ResearchBrief = z.output<typeof researchBriefSchema>;
 export type ResearchReview = z.output<typeof researchReviewSchema>;
+export type PortableArtifactKind = z.output<typeof portableArtifactKindSchema>;
+export type PortableArtifactLock = z.output<typeof portableArtifactLockSchema>;

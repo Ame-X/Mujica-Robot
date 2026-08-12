@@ -1,0 +1,53 @@
+name: Portable project closure
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  clean-clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install dependencies
+        run: |
+          bun install --frozen-lockfile
+          uv sync --project runtime --frozen
+
+      - name: Prove source portability before hydration
+        run: |
+          bun run mujica validate examples/hexapod --runtime-ready
+          bun run mujica validate examples/quadruped
+          bun run mujica artifacts check examples/quadruped
+
+      - name: Hydrate and verify the exact Runtime closure
+        run: |
+          bun run mujica artifacts hydrate examples/quadruped
+          bun run mujica artifacts check examples/quadruped --runtime-ready
+          bun run mujica validate examples/quadruped --runtime-ready
+
+      - name: Exercise the newcomer smoke and clean-clone contract suite
+        run: |
+          bun run mujica simulate examples/hexapod --assembly hexapod --controller tripod-gait --task forward-walk --scenario nominal --seed 1
+          bun run mujica simulate examples/quadruped --assembly solo12-informed --controller solo12-running-analytic --task solo12-robust-speed-mission --scenario solo12-envelope-lateral-impact --seed 17 --json > /tmp/mujica-quadruped-smoke.json
+          mujica_run_id=$(jq -r '.data.runId' /tmp/mujica-quadruped-smoke.json)
+          bun run mujica studio examples/quadruped --run "$mujica_run_id"
+          bun run check:artifacts
+          bun run check:docs
+          bun run typecheck
+          bun test packages/mujica-core/src/compiler.test.ts
+          bun test packages/mujica-cli/src/commands.test.ts --test-name-pattern='Artifact closure|help is machine discoverable|validation crosses the Python MuJoCo boundary'
+          bun run test:py

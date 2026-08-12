@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "runtimeVersion": "0.2.0",
-  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
-  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "runtimeVersion": "0.3.0",
+  "evaluatorSourceHash": "60ead778d731fca76b0775470895acbf8c2e4d800e98949070b354af079ca47e",
+  "evaluatorDependencyLockHash": "9e0e3fa0b41497025ebb2e0da58292b45917881a9852526ffb1121e0fe7e696c",
   "benchmarkId": "solo12-command-foundation",
   "benchmarkHash": "4b5b9fc6f9cf392ee5329a73fc7fd2901da41f1cc211e0116554bb2d1e1dc33a",
   "baselineAssemblyHash": "f77b441411c25e75769489c0514eb9ec1d6075c642237b5fba79e20afb9e9a66",
@@ -66,5 +66,5 @@
       "weight": 2.5
     }
   ],
-  "lockHash": "1e99b4ec674d786a6a7e67f5e2b98367dd115093cacf1d9ab478c19f9aaa76a6"
+  "lockHash": "53b2a7eb1ae6537571129f7b81805723577b17d2cf82210d55ce8555beccb20c"
 }

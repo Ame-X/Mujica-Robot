@@ -4,6 +4,7 @@
   "name": "Mujica Hexapod Development Lab",
   "charter": "development-charter.json",
   "morphology": "morphology.json",
+  "artifactLock": "mujica-artifacts.json",
   "inception": {
     "kind": "demo-fixture",
     "purpose": "Exercise project isolation and a readable six-leg MuJoCo smoke loop.",

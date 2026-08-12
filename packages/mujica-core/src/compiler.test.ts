@@ -2,11 +2,35 @@ import { describe, expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { assessProjectInception, assertCommandEvidenceDiscriminating, authorityProfileSchema, calibrationSchema, canonicalPlantXml, compareAssemblies, compileAssembly, controllerSchema, controllerSourceIdentity, developmentReviewSchema, developmentWorkOrderSchema, domainProfileSchema, driverPackageSchema, hardwareCaptureAuthorizationSchema, hardwareCapturePlanSchema, hardwareTargetSchema, hashJson, humanObservationDraftSchema, loadAuthorityProfile, loadBenchmark, loadCalibration, loadCandidate, loadComponent, loadController, loadDomainProfile, loadDriverPackage, loadHardwareCapturePlan, loadHardwareTarget, loadObjective, loadResearch, loadResearchLab, loadTask, loadTraining, loadTrainingResearch, objectiveSchema, programControllerInterfaceIssues, projectInceptionStudySchema, researchBriefSchema, researchProposalSchema, researchReviewSchema, scenarioSchema, sha256, taskSchema, trainingSchema, validateProject, verifyCandidateChanges } from "./index";
+import { assessProjectInception, assertCommandEvidenceDiscriminating, assertPortableClosure, authorityProfileSchema, calibrationSchema, canonicalPlantXml, compareAssemblies, compileAssembly, controllerSchema, controllerSourceIdentity, developmentReviewSchema, developmentWorkOrderSchema, domainProfileSchema, driverPackageSchema, hardwareCaptureAuthorizationSchema, hardwareCapturePlanSchema, hardwareTargetSchema, hashJson, humanObservationDraftSchema, inspectPortableClosure, loadAuthorityProfile, loadBenchmark, loadCalibration, loadCandidate, loadComponent, loadController, loadDomainProfile, loadDriverPackage, loadHardwareCapturePlan, loadHardwareTarget, loadObjective, loadResearch, loadResearchLab, loadTask, loadTraining, loadTrainingResearch, objectiveSchema, portableArtifactLockSchema, programControllerInterfaceIssues, projectInceptionStudySchema, researchBriefSchema, researchProposalSchema, researchReviewSchema, scenarioSchema, sha256, taskSchema, trainingSchema, validateProject, verifyCandidateChanges } from "./index";
 
 const project = resolve(import.meta.dir, "../../../examples/quadruped");
 
 describe("Robot Assembly compiler", () => {
+  test("portable Artifact locks expose clean-clone execution closure", async () => {
+    for (const fixture of ["hexapod", "quadruped"]) {
+      const inspection = await inspectPortableClosure(resolve(import.meta.dir, `../../../examples/${fixture}`));
+      expect(inspection.portable).toBe(true);
+      expect(inspection.counts.missing).toBe(0);
+      expect(inspection.counts["integrity-failed"]).toBe(0);
+      expect(inspection.counts.undeclared).toBe(0);
+      expect(() => assertPortableClosure(inspection, "portable")).not.toThrow();
+    }
+    expect(() => portableArtifactLockSchema.parse({
+      version: 1,
+      kind: "mujica-portable-artifact-lock",
+      project: "fixture",
+      archives: [],
+      artifacts: [{
+        kind: "policy",
+        id: "policy-a",
+        path: "policies/policy-a",
+        hash: "0".repeat(64),
+        source: { kind: "archive", archive: "missing-archive" },
+      }],
+    })).toThrow("unknown archive 'missing-archive'");
+  });
+
   test("Project inception is a source- and license-qualified executable gate", async () => {
     const inception = await assessProjectInception(project);
     expect(inception).toMatchObject({
@@ -164,7 +188,7 @@ describe("Robot Assembly compiler", () => {
       "running-airborne-phase-count",
       "running-airborne-duration",
     ]));
-    expect(workOrder.lanes).toHaveLength(19);
+    expect(workOrder.lanes).toHaveLength(31);
     expect(workOrder.lanes.find((lane) =>
       lane.id === "controller-code-solo12-running-impact-touchdown"
     )).toMatchObject({

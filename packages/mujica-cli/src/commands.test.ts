@@ -85,6 +85,15 @@ function parseSuccessfulInvoke(result: ReturnType<typeof invoke>) {
 }
 
 describe("agent CLI contract", () => {
+  test("Artifact closure distinguishes portable source from materialized Runtime state", () => {
+    const inspected = parseSuccessfulInvoke(invoke(["artifacts", "inspect", "examples/quadruped", "--json"]));
+    expect(inspected.data.portable).toBe(true);
+    expect(inspected.data.counts.missing).toBe(0);
+    expect(inspected.data.counts["integrity-failed"]).toBe(0);
+    const checked = parseSuccessfulInvoke(invoke(["artifacts", "check", "examples/quadruped", "--json"]));
+    expect(checked.data.checked).toBe("portable");
+  });
+
   test("host timing sidecars do not alter immutable behavior Run identity", async () => {
     const first = await mkdtemp(join(tmpdir(), "mujica-run-hash-a-"));
     const second = await mkdtemp(join(tmpdir(), "mujica-run-hash-b-"));
@@ -739,6 +748,7 @@ describe("agent CLI contract", () => {
         name: "Series fixture",
         charter: "development-charter.json",
         morphology: "morphology.json",
+        artifactLock: "mujica-artifacts.json",
         inception: { kind: "demo-fixture", purpose: "series-test", promotionGate: "prior-art-study-required" },
         defaults: {
           assembly: "fixture",
@@ -748,6 +758,13 @@ describe("agent CLI contract", () => {
           objective: "fixture",
           benchmark: "fixture",
         },
+      });
+      await writeJsonFile(join(project, "mujica-artifacts.json"), {
+        version: 1,
+        kind: "mujica-portable-artifact-lock",
+        project: "series-fixture",
+        archives: [],
+        artifacts: [],
       });
       await mkdir(join(project, "design-series"), { recursive: true });
       const probeIds = [

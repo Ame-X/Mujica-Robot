@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "runtimeVersion": "0.2.0",
-  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
-  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "runtimeVersion": "0.3.0",
+  "evaluatorSourceHash": "60ead778d731fca76b0775470895acbf8c2e4d800e98949070b354af079ca47e",
+  "evaluatorDependencyLockHash": "9e0e3fa0b41497025ebb2e0da58292b45917881a9852526ffb1121e0fe7e696c",
   "benchmarkId": "sensor-development",
   "benchmarkHash": "104c834d2a5065c66cebf69dfb4b637a108caf2cdefaec1cd80d0c3352591c9c",
   "baselineAssemblyHash": "487753e7318474bfe3c471287c32c31d3024ffbd35f79e2b56212b2366ac1576",
@@ -31,5 +31,5 @@
       "weight": 1.5
     }
   ],
-  "lockHash": "7ce475c6438c6675ced37b837521f968361537c3f00181798ad0fad09338dde4"
+  "lockHash": "71d128904b5c695f787964051f384f0fc4b1497972991443b2b3591a407cdd65"
 }

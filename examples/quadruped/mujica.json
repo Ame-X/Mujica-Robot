@@ -4,6 +4,7 @@
   "name": "Mujica Quadruped Development Lab",
   "charter": "development-charter.json",
   "morphology": "morphology.json",
+  "artifactLock": "mujica-artifacts.json",
   "inception": {
     "kind": "prior-art-study",
     "study": "prior-art-study.json"

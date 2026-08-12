@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "kind": "mujica-portable-artifact-lock",
+  "project": "__PROJECT_ID__",
+  "archives": [],
+  "artifacts": []
+}

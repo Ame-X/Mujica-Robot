@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "runtimeVersion": "0.2.0",
-  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
-  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "runtimeVersion": "0.3.0",
+  "evaluatorSourceHash": "60ead778d731fca76b0775470895acbf8c2e4d800e98949070b354af079ca47e",
+  "evaluatorDependencyLockHash": "9e0e3fa0b41497025ebb2e0da58292b45917881a9852526ffb1121e0fe7e696c",
   "benchmarkId": "solo12-self-righting-feasibility",
   "benchmarkHash": "aea756586b908ac9458c0e44e7a23c74237af3d1e9eaf73825bffbfc239f0e75",
   "baselineAssemblyHash": "f77b441411c25e75769489c0514eb9ec1d6075c642237b5fba79e20afb9e9a66",
@@ -38,5 +38,5 @@
       "weight": 1
     }
   ],
-  "lockHash": "b12f44f329ab8fcf26ff7a6dd10180bc94df07f09211cc66d3d3b0bdda670736"
+  "lockHash": "fee9d03976c9dbe0b5ffb1bebd7b0f4c7e0c15cef22cc08e96c2ec44c421c761"
 }
