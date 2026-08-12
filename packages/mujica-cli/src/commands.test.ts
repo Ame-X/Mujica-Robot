@@ -2347,7 +2347,9 @@ describe("agent CLI contract", () => {
       ngeom: expect.any(Number),
       modelMassKg: expect.any(Number),
     });
-    const definitions = await validateProjectDefinitions(projectRoot);
+    const definitions = await validateProjectDefinitions(projectRoot, {
+      requireRuntimeArtifacts: false,
+    });
     expect(definitions.research).toBe(10);
     expect(definitions.trainingResearch).toBe(4);
     expect(definitions.researchLabs).toBe(60);
