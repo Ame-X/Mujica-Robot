@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "runtimeVersion": "0.2.0",
-  "evaluatorSourceHash": "fce42b7c57fd28a9d52d32ae72762c3cbcaadf43ce0e0372f358b57259013812",
-  "evaluatorDependencyLockHash": "8273f9b4d27526fa04f08bc17b23d11f30611c2f66a357aaca9b5e7f470a1598",
+  "runtimeVersion": "0.3.0",
+  "evaluatorSourceHash": "60ead778d731fca76b0775470895acbf8c2e4d800e98949070b354af079ca47e",
+  "evaluatorDependencyLockHash": "9e0e3fa0b41497025ebb2e0da58292b45917881a9852526ffb1121e0fe7e696c",
   "benchmarkId": "command-transitions",
   "benchmarkHash": "d94f6aef506e7c49eacc96938718dd39e708cd9645bbcce3e0a95ad2e7dbe0cb",
   "baselineAssemblyHash": "70a4b98624c0aa5b5ab763a81c9ca4caaa7383e2da8580e15b23e20205aa8cf3",
@@ -59,5 +59,5 @@
       "weight": 0.5
     }
   ],
-  "lockHash": "59ceb4668cca8a3924be19347c1bc66c6669783ccd4a663ca0dd1a7f203ad04a"
+  "lockHash": "2a13181a85a8f0bca2d13e7c768d8fb6aa55582def22c012245ba4325ed02281"
 }

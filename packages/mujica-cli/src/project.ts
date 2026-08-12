@@ -796,7 +796,7 @@ export async function projectCreateCommand(workspaceDirectory: string, input: { 
   if (!(await exists(join(templateRoot, "mujica.json")))) throw new Error(`Project template '${template.id}' is unavailable`);
   await atomicDirectory(target, async (temporary) => {
     await copyTemplate(templateRoot, temporary);
-    for (const filename of ["mujica.json", "development-charter.json", "morphology.json"]) {
+    for (const filename of ["mujica.json", "mujica-artifacts.json", "development-charter.json", "morphology.json"]) {
       const path = join(temporary, filename);
       const rendered = (await readFile(path, "utf8"))
         .replaceAll("__PROJECT_ID__", id)

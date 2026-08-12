@@ -7,8 +7,11 @@ mujica project inspect <workspace-or-project> [--project ID] [--json]
 mujica project create <workspace> --id ID --name NAME --template hexapod [--json]
 mujica project review <workspace-or-project> [--project ID] [--assembly ID] [--controller ID] [--json]
 mujica project work <workspace-or-project> [--project ID] [--review ID] [--json]
-mujica validate <project> [--json]
+mujica validate <project> [--runtime-ready] [--json]
 mujica inspect <project> [--json]
+mujica artifacts inspect <project> [--json]
+mujica artifacts check <project> [--runtime-ready] [--json]
+mujica artifacts hydrate <project> [--json]
 mujica component list <project> [--json]
 mujica component inspect <project> --component ID [--json]
 mujica domain list <project> [--json]
@@ -71,6 +74,24 @@ mujica revision inspect <project> --revision ID [--json]
 ```
 
 JSON mode emits one schema-versioned value on stdout. Validation/runtime failures use exit code 1; invalid CLI usage uses exit code 2. Artifact-producing commands identify each path and whether it is immutable.
+
+`validate` has two deliberate levels. The default validates authored robot
+source, definition references, compiled Assemblies, MuJoCo models, and the
+portability of the project's Artifact closure; archive-backed entries may be
+recoverable rather than present. `validate --runtime-ready` additionally
+requires every locked Policy and current governance Artifact to be present and
+content-identical before Runtime work begins.
+
+`artifacts inspect` reports each required Artifact as `present`, `recoverable`,
+`missing`, `integrity-failed`, or `undeclared`. `artifacts check` enforces the
+portable boundary and `--runtime-ready` enforces the materialized boundary.
+`artifacts hydrate` downloads only archives declared in
+`mujica-artifacts.json`, verifies HTTPS archive byte length and SHA-256, rejects
+escaping paths, links, and unsupported entries, enforces the locked expanded
+byte length, verifies each directory hash, and atomically publishes missing
+entries without overwriting local content.
+Runs, replay trajectories, screenshots, and research history are not bootstrap
+closure.
 
 `--checkpoint-steps N` is accepted only for a Policy Controller. It resolves
 the exact `checkpoints/<eight-digit-step>/` model, normalizer, and deterministic

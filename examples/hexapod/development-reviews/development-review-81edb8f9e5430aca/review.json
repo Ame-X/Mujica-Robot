@@ -2,7 +2,7 @@
   "version": 1,
   "kind": "mujica-development-review",
   "project": "hexapod",
-  "charterHash": "b6c40a23c322c4285fe0cde1f9fa6a44a50a19474e0b8da84b132b54fdc5a8bc",
+  "charterHash": "cf5574ecb2fb4301917a73a35f853308ef8e24a8c12d122be2d0f550f316cb78",
   "morphologyHash": "336b45be30ee745ef575dd6310fa8e0dc8ae2362ed0f630abc71987a6a397caa",
   "subject": {
     "assembly": "hexapod",
@@ -75,7 +75,7 @@
   "benchmarks": [
     {
       "id": "starter-locomotion",
-      "lockHash": "d613b7b7e70aafd1bad58f8ed6b3706078d60f13d89241fbdbbe53c2e5b88a36",
+      "lockHash": "35b79731216da57f6dcf9958a07b009e28f1cf7bd523630f38820758ce552e3d",
       "objective": "starter-locomotion",
       "subject": {
         "assembly": "hexapod",
@@ -85,7 +85,7 @@
         "assembly": "hexapod",
         "controller": "tripod-gait"
       },
-      "aggregateScore": 14.61324083973037,
+      "aggregateScore": 14.613241302435432,
       "aggregateDelta": 0,
       "status": "PASS",
       "violationCount": 0,
@@ -98,9 +98,9 @@
           "scenario": "nominal",
           "seed": 601,
           "gating": true,
-          "score": 14.61324083973037,
+          "score": 14.613241302435432,
           "scoreDelta": 0,
-          "resultHash": "78c14061144870992635619e7eee58416796878f43ce4a7a06d5776dfe6d82d4",
+          "resultHash": "320539823b7c0a3a72bd6f7ac336f42546fddf90ded324fe31184bc5d386c9b6",
           "metrics": {
             "durationSeconds": 3.999999999999781,
             "steps": 200,
@@ -112,6 +112,11 @@
               0
             ],
             "meanMotionCommand": [
+              0.20000000000000015,
+              0,
+              0
+            ],
+            "meanMotionReference": [
               0.20000000000000015,
               0,
               0
@@ -150,9 +155,12 @@
             "finalStableStandingDwellSeconds": 0,
             "recoveryRelapseCount": 0,
             "minimumJointLimitMarginRad": 0.5503960890883826,
+            "selfCollisionMarginEvidenceAvailable": false,
+            "minimumSelfCollisionMarginM": null,
+            "minimumSelfCollisionMarginsM": null,
             "disallowedCollisionSteps": 0,
             "disallowedCollisionPairs": [],
-            "meanEnergy": 9.448736203075471,
+            "meanEnergy": 9.448273498013023,
             "meanSmoothness": 0.4471989361534125,
             "peakActuator": 6,
             "policyResidualActiveSteps": 0,
@@ -160,6 +168,11 @@
             "policyResidualAuthoritySeconds": 0,
             "policyResidualGateEntryCount": 0,
             "policyResidualGateExitCount": 0,
+            "policyActorMeanL2Mean": null,
+            "policyActorMeanL2Maximum": null,
+            "policyAppliedResidualL2Mean": null,
+            "policyAppliedResidualL2Maximum": null,
+            "policyAppliedResidualActiveSteps": 0,
             "maximumPlanarDisplacementM": 0.19345756209633083,
             "maximumPlanarSpeedMps": 0.28392371169049946,
             "motionQualityFootEvidenceAvailable": true,
@@ -177,6 +190,8 @@
             "meanFootContactImpactNPerSec": 62.09038262678046,
             "peakFootContactImpactNPerSec": 12738.143803480678,
             "peakFootContactForceNewton": 254.76287606961355,
+            "transientAveragingSeconds": 0.2,
+            "transientHoldSeconds": 0.2,
             "motionCommandSchedule": [
               {
                 "atStep": 0,
@@ -185,7 +200,8 @@
                   0.2,
                   0,
                   0
-                ]
+                ],
+                "missionPhase": null
               }
             ],
             "transitionCount": 0,
@@ -199,6 +215,168 @@
             "maximumYawRateOvershootRadPerSec": 0,
             "unsettledPlanarTransitionCount": 0,
             "unsettledYawRateTransitionCount": 0,
+            "commandPhaseCount": 1,
+            "commandedPlanarPhaseCount": 1,
+            "commandedYawPhaseCount": 0,
+            "stopPhaseCount": 0,
+            "minimumCommandedPlanarProgress": 0.23482855777996392,
+            "minimumCommandedYawProgress": 1,
+            "minimumCommandedPlanarPathEfficiency": 0.3755457954028504,
+            "maximumCommandedPlanarCrossTrackM": 0.0014485447597952278,
+            "maximumStopPlanarDriftM": 0,
+            "maximumStopYawDriftRad": 0,
+            "maximumCommandedPhaseTerminalDirectedSpeedMps": 0.08497732354708798,
+            "peakSpeedPhaseCount": 1,
+            "peakSpeedPhysicalSupportEvidenceAvailable": true,
+            "peakSpeedAirbornePhaseCount": 1,
+            "minimumPeakSpeedPhaseAirborneFraction": 0.015,
+            "minimumPeakSpeedPhaseMaximumAirborneDurationSeconds": 0.06,
+            "maximumPeakSpeedPhaseAirborneDurationSeconds": 0.06,
+            "accelerationTransitionCount": 0,
+            "decelerationTransitionCount": 0,
+            "minimumAccelerationTerminalDirectedSpeedGainMps": 0,
+            "minimumDecelerationTerminalDirectedSpeedReductionMps": 0,
+            "locomotionSpeedTransitions": [],
+            "commandPhases": [
+              {
+                "index": 0,
+                "kind": "planar",
+                "missionPhase": null,
+                "missionIntent": null,
+                "judgeEligible": true,
+                "atStep": 0,
+                "endStep": 200,
+                "atSeconds": 0,
+                "endSeconds": 4,
+                "durationSeconds": 4,
+                "sampleCount": 200,
+                "command": [
+                  0.2,
+                  0,
+                  0
+                ],
+                "startPlanarPosition": [
+                  0.00006792497141821258,
+                  0.000013888463370477867
+                ],
+                "endPlanarPosition": [
+                  0.18793077119538937,
+                  -0.0014346562964247498
+                ],
+                "actualPlanarDisplacement": [
+                  0.18786284622397115,
+                  -0.0014485447597952278
+                ],
+                "targetPlanarDisplacement": [
+                  0.8,
+                  0
+                ],
+                "commandedPlanarSpeedMps": 0.2,
+                "meanDirectedPlanarSpeedMps": 0.04696571155599279,
+                "terminalDirectedPlanarSpeedMps": 0.08497732354708798,
+                "terminalSpeedWindowSeconds": 0.2,
+                "planarProgress": 0.23482855777996392,
+                "planarPathLengthM": 0.5002395141249004,
+                "planarPathEfficiency": 0.3755457954028504,
+                "planarCrossTrackM": 0.0014485447597952278,
+                "actualYawChangeRad": 0.004031410523194827,
+                "targetYawChangeRad": 0,
+                "yawProgress": null,
+                "maximumPlanarExcursionM": 0.1933899469566369,
+                "maximumYawExcursionRad": 0.011051050144473669,
+                "motionQuality": {
+                  "motionQualityEvidenceAvailable": true,
+                  "meanJointJerkRadPerSec3": 326.0790290125387,
+                  "peakJointJerkRadPerSec3": 11346.287753427709,
+                  "meanAbsoluteJointJerkByDofRadPerSec3": [
+                    364.2132710428183,
+                    464.03038872758543,
+                    341.3077679660416,
+                    490.06318221607876,
+                    265.9956408138384,
+                    446.33984200502005,
+                    174.42459158353566,
+                    327.6964417710554,
+                    161.06391196702168,
+                    301.4085823291612,
+                    206.0874164847653,
+                    370.31731124354144
+                  ],
+                  "peakAbsoluteJointJerkByDofRadPerSec3": [
+                    5152.919915733317,
+                    11346.287753427709,
+                    5916.886459554707,
+                    7733.013948857649,
+                    4511.902138774604,
+                    9295.681792816897,
+                    4046.2099336162573,
+                    11259.667748221733,
+                    4129.708243730692,
+                    11165.413190212501,
+                    4038.447737053525,
+                    8253.354337536814
+                  ],
+                  "meanActionSlewRatePerSec": 11.049180588460363,
+                  "peakActionSlewRatePerSec": 413.2502458353441,
+                  "meanAbsoluteActionSlewByChannelPerSec": [
+                    13.010528568470253,
+                    12.810885352653882,
+                    11.159285295391122,
+                    13.224242630614624,
+                    9.581963553319268,
+                    13.023226869273978,
+                    8.31616979768368,
+                    11.505661215174978,
+                    8.177225164944536,
+                    11.172992927567721,
+                    7.922940811245696,
+                    12.685044875184632
+                  ],
+                  "peakAbsoluteActionSlewByChannelPerSec": [
+                    210.19425545542435,
+                    413.2502458353441,
+                    173.5028553524576,
+                    363.23783846769004,
+                    127.25812957226023,
+                    360.844189151926,
+                    208.12021843827458,
+                    412.62462656976766,
+                    212.19359386792894,
+                    410.23693980293547,
+                    81.57898421688715,
+                    360.23676641200575
+                  ],
+                  "meanFootContactImpactNPerSec": 62.09038262678046,
+                  "peakFootContactImpactNPerSec": 12738.143803480678,
+                  "meanFootContactImpactByFootNPerSec": [
+                    61.48680072454173,
+                    57.99890615272983,
+                    109.8540565309271,
+                    41.66359299291107,
+                    38.423472678915424,
+                    63.1154666806577
+                  ],
+                  "peakFootContactImpactByFootNPerSec": [
+                    1580.4601371670872,
+                    2170.121829641408,
+                    12738.143803480678,
+                    1665.534557019579,
+                    1093.1921163159607,
+                    3379.385196047305
+                  ]
+                },
+                "physicalSupportEvidenceAvailable": true,
+                "physicalFootCount": 6,
+                "minimumPhysicalSupportCount": 0,
+                "meanPhysicalSupportCount": 2.835,
+                "airborneSampleCount": 3,
+                "airborneFraction": 0.015,
+                "airborneIntervalCount": 1,
+                "maximumAirborneDurationSeconds": 0.06,
+                "singleSupportFraction": 0,
+                "diagonalSupportFraction": null
+              }
+            ],
             "initialBasePosition": [
               0,
               0,
@@ -268,6 +446,39 @@
               "value": 0.23491346399424953,
               "threshold": 0.1,
               "margin": 0.13491346399424953,
+              "severity": 0,
+              "enforced": true,
+              "passed": true
+            },
+            {
+              "id": "commanded-planar-progress",
+              "metric": "minimumCommandedPlanarProgress",
+              "comparator": ">=",
+              "value": 0.23482855777996392,
+              "threshold": -1000000,
+              "margin": 1000000.2348285578,
+              "severity": 0,
+              "enforced": true,
+              "passed": true
+            },
+            {
+              "id": "commanded-planar-efficiency",
+              "metric": "minimumCommandedPlanarPathEfficiency",
+              "comparator": ">=",
+              "value": 0.3755457954028504,
+              "threshold": 0,
+              "margin": 0.3755457954028504,
+              "severity": 0,
+              "enforced": true,
+              "passed": true
+            },
+            {
+              "id": "commanded-planar-cross-track",
+              "metric": "maximumCommandedPlanarCrossTrackM",
+              "comparator": "<=",
+              "value": 0.0014485447597952278,
+              "threshold": 1000000,
+              "margin": 999999.9985514552,
               "severity": 0,
               "enforced": true,
               "passed": true
@@ -537,6 +748,17 @@
               "passed": true
             },
             {
+              "id": "foot-contact-force",
+              "metric": "peakFootContactForceNewton",
+              "comparator": "<=",
+              "value": 254.76287606961355,
+              "threshold": 1000000,
+              "margin": 999745.2371239304,
+              "severity": 0,
+              "enforced": true,
+              "passed": true
+            },
+            {
               "id": "self-righting",
               "metric": "selfRightingSuccess",
               "comparator": ">=",
@@ -609,6 +831,17 @@
               "value": 0.5503960890883826,
               "threshold": -1000000,
               "margin": 1000000.5503960891,
+              "severity": 0,
+              "enforced": true,
+              "passed": true
+            },
+            {
+              "id": "self-collision-margin",
+              "metric": "minimumSelfCollisionMarginM",
+              "comparator": ">=",
+              "value": 1000000,
+              "threshold": -1000000,
+              "margin": 2000000,
               "severity": 0,
               "enforced": true,
               "passed": true
@@ -703,7 +936,7 @@
         {
           "id": "starter-locomotion",
           "status": "PASS",
-          "lockHash": "d613b7b7e70aafd1bad58f8ed6b3706078d60f13d89241fbdbbe53c2e5b88a36",
+          "lockHash": "35b79731216da57f6dcf9958a07b009e28f1cf7bd523630f38820758ce552e3d",
           "violationCount": 0
         }
       ],

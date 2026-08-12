@@ -13,6 +13,7 @@ import { projectCreateCommand, projectInspectCommand, projectListCommand, projec
 import { twinAuditCommand, twinInspectCommand, twinStudioCommand } from "./twin";
 import { authorityCounterfactualCommand, authorityCounterfactualStudioCommand } from "./authority";
 import { reflexSearchCommand } from "./reflex";
+import { artifactsCheckCommand, artifactsHydrateCommand, artifactsInspectCommand } from "./artifacts";
 
 const HELP = `mujica — AI-native robot development harness
 
@@ -22,7 +23,11 @@ USAGE
   mujica project create <workspace> --id ID --name NAME --template hexapod [--json]
   mujica project review <workspace-or-project> [--project ID] [--assembly ID] [--controller ID] [--json]
   mujica project work <workspace-or-project> [--project ID] [--review ID] [--json]
-  mujica validate|inspect <project> [--json]
+  mujica validate <project> [--runtime-ready] [--json]
+  mujica inspect <project> [--json]
+  mujica artifacts inspect <project> [--json]
+  mujica artifacts check <project> [--runtime-ready] [--json]
+  mujica artifacts hydrate <project> [--json]
   mujica component list <project> [--json]
   mujica component inspect <project> --component ID [--json]
   mujica domain list <project> [--json]
@@ -92,8 +97,11 @@ const CAPABILITIES = [
   { id: "project.create", usage: "mujica project create <workspace> --id ID --name NAME --template hexapod [--json]", effect: "mutates-project" },
   { id: "project.review", usage: "mujica project review <workspace-or-project> [--project ID] [--assembly ID] [--controller ID] [--json]", effect: "creates-artifact" },
   { id: "project.work", usage: "mujica project work <workspace-or-project> [--project ID] [--review ID] [--json]", effect: "creates-artifact" },
-  { id: "validate", usage: "mujica validate <project> [--json]", effect: "read-only" },
+  { id: "validate", usage: "mujica validate <project> [--runtime-ready] [--json]", effect: "read-only" },
   { id: "inspect", usage: "mujica inspect <project> [--json]", effect: "read-only" },
+  { id: "artifacts.inspect", usage: "mujica artifacts inspect <project> [--json]", effect: "read-only" },
+  { id: "artifacts.check", usage: "mujica artifacts check <project> [--runtime-ready] [--json]", effect: "read-only" },
+  { id: "artifacts.hydrate", usage: "mujica artifacts hydrate <project> [--json]", effect: "creates-artifact" },
   { id: "component.list", usage: "mujica component list <project> [--json]", effect: "read-only" },
   { id: "component.inspect", usage: "mujica component inspect <project> --component ID [--json]", effect: "read-only" },
   { id: "domain.list", usage: "mujica domain list <project> [--json]", effect: "read-only" },
@@ -162,7 +170,11 @@ function printHuman(command: string, data: any): void {
   else if (command === "project.inspect") process.stdout.write(`project=${data.project.id}\nproposition=${data.charter.proposition}\nmorphology=${data.charter.morphology.class}/${data.charter.morphology.limbCount}\nstages=${data.charter.capabilityStages.map((stage: any) => `${stage.id}:${stage.status}`).join(",")}\n`);
   else if (command === "project.create") process.stdout.write(`project=${data.project.id}\ntemplate=${data.template}\npath=${data.path}\nnext=mujica benchmark lock ${JSON.stringify(data.path)} --benchmark ${data.project.defaults.benchmark}\n`);
   else if (command === "project.review") process.stdout.write(`review=${data.id}\nstatus=${data.review.summary.status}\ndesign=${data.review.summary.designPassed ? "PASS" : "FAIL"}\nstages=${data.review.summary.passedStages}/${data.review.summary.totalStages}\nviolations=${data.review.summary.violationCount}\npath=${data.path}\n`);
-  else if (command === "validate") process.stdout.write(`Valid Mujica project '${data.project.id}'\nassemblies=${data.assemblies.length} components=${data.components.length}\n`);
+  else if (command === "validate") process.stdout.write(`Valid Mujica project '${data.project.id}'\nvalidation=${data.validation}\nruntime_ready=${data.closure.runtimeReady}\nassemblies=${data.assemblies.length} components=${data.components.length}\n`);
+  else if (command === "artifacts.inspect" || command === "artifacts.check") process.stdout.write(
+    `portable=${data.portable}\nruntime_ready=${data.runtimeReady}\npresent=${data.counts.present}\nrecoverable=${data.counts.recoverable}\nmissing=${data.counts.missing}\nintegrity_failed=${data.counts["integrity-failed"]}\nundeclared=${data.counts.undeclared}\n`,
+  );
+  else if (command === "artifacts.hydrate") process.stdout.write(`hydrated=${data.hydrated.length}\nreused=${data.reused}\nruntime_ready=${data.closure.runtimeReady}\n`);
   else if (command === "controller.list") process.stdout.write(`${data.controllers.map((controller: any) => `${controller.id}\t${controller.kind}\tcompatible=${controller.compatibleAssemblies.join(",") || "none"}`).join("\n")}\n`);
   else if (command === "domain.list") process.stdout.write(`${data.profiles.map((profile: any) => `${profile.id}\t${profile.provenance.kind}\t${profile.hash.slice(0, 16)}`).join("\n")}\n`);
   else if (command === "domain.inspect") process.stdout.write(`domain=${data.definition.id}\nprovenance=${data.definition.provenance.kind}\nhash=${data.hash}\nparameters=${Object.keys(data.definition.parameters).join(",")}\n`);
@@ -353,8 +365,18 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
       const workspaceGc = values.project === undefined && await Bun.file(`${input}/${WORKSPACE_MANIFEST}`).exists();
       if (workspaceGc) envelope = await workspaceStudioGcCommand(input, options);
       else envelope = await studioGcCommand(await resolveProjectDirectory(input, values.project), options);
+    } else if (command === "artifacts") {
+      const action = args.shift(); commandId = `artifacts.${action}`;
+      const { values, positionals } = parseArgs({ args, options: { "runtime-ready": { type: "boolean", default: false }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true });
+      const project = await resolveProjectDirectory(one(positionals, `mujica artifacts ${action} <project>`), values.project);
+      if (action === "inspect") envelope = await artifactsInspectCommand(project);
+      else if (action === "check") envelope = await artifactsCheckCommand(project, values["runtime-ready"]);
+      else if (action === "hydrate") {
+        if (values["runtime-ready"]) throw new Error("artifacts hydrate does not accept --runtime-ready");
+        envelope = await artifactsHydrateCommand(project);
+      } else throw new Error("Usage: mujica artifacts inspect|check|hydrate ...");
     } else if (command === "validate" || command === "inspect" || command === "policies" || command === "revisions" || command === "policy-revisions" || command === "studio") {
-      const { values, positionals } = parseArgs({ args, options: { run: { type: "string" }, "compare-run": { type: "string" }, live: { type: "boolean", default: false }, assembly: { type: "string" }, controller: { type: "string" }, task: { type: "string" }, scenario: { type: "string" }, objective: { type: "string" }, seed: { type: "string", default: "42" }, port: { type: "string" }, "diagnostic-trace": { type: "boolean", default: false }, "research-lab": { type: "string" }, session: { type: "string" }, experiment: { type: "string" }, capture: { type: "string" }, episode: { type: "string" }, "twin-audit": { type: "string" }, "authority-counterfactual": { type: "string" }, case: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true });
+      const { values, positionals } = parseArgs({ args, options: { run: { type: "string" }, "compare-run": { type: "string" }, live: { type: "boolean", default: false }, assembly: { type: "string" }, controller: { type: "string" }, task: { type: "string" }, scenario: { type: "string" }, objective: { type: "string" }, seed: { type: "string", default: "42" }, port: { type: "string" }, "diagnostic-trace": { type: "boolean", default: false }, "research-lab": { type: "string" }, session: { type: "string" }, experiment: { type: "string" }, capture: { type: "string" }, episode: { type: "string" }, "twin-audit": { type: "string" }, "authority-counterfactual": { type: "string" }, case: { type: "string" }, "runtime-ready": { type: "boolean", default: false }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true });
       const input = one(positionals, `mujica ${command} <project>`);
       const workspaceStudio = command === "studio" && values.project === undefined && await Bun.file(`${input}/${WORKSPACE_MANIFEST}`).exists();
       if (workspaceStudio) {
@@ -395,7 +417,10 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
         else if (values["authority-counterfactual"]) envelope = await authorityCounterfactualStudioCommand(project, values["authority-counterfactual"], values.case);
         else envelope = await studioCommand(project, values.run, values["compare-run"]);
         }
-      } else envelope = command === "validate" ? await validateCommand(project) : command === "inspect" ? await inspectCommand(project) : command === "policies" ? await policiesCommand(project) : command === "policy-revisions" ? await policyRevisionsCommand(project) : await revisionsCommand(project);
+      } else {
+        if (command !== "validate" && values["runtime-ready"]) throw new Error("--runtime-ready is valid only with mujica validate");
+        envelope = command === "validate" ? await validateCommand(project, { runtimeReady: values["runtime-ready"] }) : command === "inspect" ? await inspectCommand(project) : command === "policies" ? await policiesCommand(project) : command === "policy-revisions" ? await policyRevisionsCommand(project) : await revisionsCommand(project);
+      }
       }
     } else if (command === "twin") {
       const action = args.shift(); commandId = `twin.${action}`;

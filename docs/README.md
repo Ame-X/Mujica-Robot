@@ -115,6 +115,7 @@ The three root references answer different kinds of question:
 
 ## Evidence, identity, and storage
 
+- [Portable project closure](design/portable-project-closure.md)
 - [Authority-scoped source identity](design/authority-scoped-source-identity.md)
 - [Repository artifact storage](design/repository-artifact-storage.md)
 - [Reproducible Run storage](design/reproducible-run-storage.md)

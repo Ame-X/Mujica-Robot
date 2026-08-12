@@ -4935,8 +4935,9 @@ class RuntimeContractTest(unittest.TestCase):
             _command_lease_expiration({**expiration, "appliedAction": [0.1, 0.0]}, "host-loss", 0, 100, 25.0, 2, np.zeros(2))
 
     def test_protocol_driver_rejects_control_after_autonomous_lease_stop(self):
-        capture_plan = json.loads((PROJECT / "capture-plans" / "quadruped-host-loss-trip.capture.json").read_text())
-        bundle_root = PROJECT / "hardware-bundles" / capture_plan["bundle"]
+        # Use the bounded checked-in protocol fixture rather than a current
+        # Capture Plan's ignored, source-bound export history.
+        bundle_root = PROJECT / "hardware-bundles" / "hardware-88bc821d0f5f137a"
         bundle = json.loads((bundle_root / "manifest.json").read_text())
         action_size = int(json.loads((bundle_root / "action-contract.json").read_text())["size"])
         target = bundle["target"]

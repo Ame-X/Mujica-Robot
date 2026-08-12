@@ -20,5 +20,8 @@
     "@mujica/core": "workspace:*",
     "@types/bun": "latest",
     "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "tar": "^7.4.3"
   }
 }

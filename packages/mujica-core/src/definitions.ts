@@ -272,7 +272,10 @@ export async function verifyCandidateChanges(projectDir: string, candidate: Cand
   return { comparison, declared: candidate.changes, actual };
 }
 
-export async function validateProjectDefinitions(projectDir: string): Promise<Record<string, number>> {
+export async function validateProjectDefinitions(
+  projectDir: string,
+  options: { requireRuntimeArtifacts?: boolean } = {},
+): Promise<Record<string, number>> {
   const project = await loadProject(projectDir); const root = project.rootDir;
   const charter = await loadDevelopmentCharter(root);
   const inception = await assessProjectInception(root);
@@ -289,7 +292,7 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
   for (const id of controllerIds) {
     const controller = await loadController(root, id);
     if (controller.definition.kind === "program") await requireFile(confined(controller.rootDir, controller.definition.entry), `Controller '${id}' entry`);
-    else await requireFile(confined(root, `policies/${controller.definition.policy}/manifest.json`), `Controller '${id}' frozen policy`);
+    else if (options.requireRuntimeArtifacts !== false) await requireFile(confined(root, `policies/${controller.definition.policy}/manifest.json`), `Controller '${id}' frozen policy`);
   }
   const trainerIds = await directoryIds(join(root, "trainers"));
   for (const id of trainerIds) {
@@ -306,11 +309,13 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
   for (const id of authorityProfileIds) {
     const profile = await loadAuthorityProfile(root, id);
     if (profile.id !== id) throw new Error(`Authority Profile id '${profile.id}' must match filename '${id}'`);
-    const policyRoot = confined(root, `policies/${profile.policy}`);
-    await requireFile(join(policyRoot, "manifest.json"), `Authority Profile '${id}' Policy`);
-    const architecture = JSON.parse(await Bun.file(join(policyRoot, "architecture.json")).text());
-    if (architecture.actionTransform?.kind !== "program-controller-residual") {
-      throw new Error(`Authority Profile '${id}' requires a program-controller-residual Policy`);
+    if (options.requireRuntimeArtifacts !== false) {
+      const policyRoot = confined(root, `policies/${profile.policy}`);
+      await requireFile(join(policyRoot, "manifest.json"), `Authority Profile '${id}' Policy`);
+      const architecture = JSON.parse(await Bun.file(join(policyRoot, "architecture.json")).text());
+      if (architecture.actionTransform?.kind !== "program-controller-residual") {
+        throw new Error(`Authority Profile '${id}' requires a program-controller-residual Policy`);
+      }
     }
   }
   const calibrationIds = await listCalibrationIds(root);
@@ -320,7 +325,7 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
     const scenario = await loadScenario(root, calibration.scenario);
     const externalPush = scenario.version === 1 ? scenario.lateralPush : scenario.externalPush;
     if (scenario.actuatorDelaySteps !== 0 || externalPush !== null) throw new Error(`Calibration '${id}' base Scenario must have zero delay and no external push`);
-    for (const source of calibration.sources) {
+    for (const source of options.requireRuntimeArtifacts === false ? [] : calibration.sources) {
       if (source.kind === "capture") await requireFile(confined(root, source.path), `Calibration '${id}' capture`);
       else if (source.kind === "simulation-run") await requireFile(confined(root, `runs/${source.run}/manifest.json`), `Calibration '${id}' Simulation Run`);
       else {
@@ -528,7 +533,7 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
       const controller = await loadController(root, scope.controller);
       assertProgramControllerCompatible(controller.definition, assembly);
       await loadBenchmark(root, scope.benchmark);
-      if (scope.revision) {
+      if (scope.revision && options.requireRuntimeArtifacts !== false) {
         const revisionPath = confined(root, `revisions/${scope.revision}/manifest.json`);
         await requireFile(revisionPath, `Capability stage '${stage.id}' Revision`);
         const revision = JSON.parse(await Bun.file(revisionPath).text());
@@ -576,6 +581,7 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
       const missing = [...requiredCapabilities].filter((capability) => !driver.capabilities.includes(capability)).sort();
       if (missing.length) throw new Error(`Hardware Target '${id}' Driver Package lacks capabilities: ${missing.join(", ")}`);
     }
+    if (options.requireRuntimeArtifacts === false) continue;
     const revisionPath = confined(root, `${revisionKind === "policy" ? "policy-revisions" : "revisions"}/${target.revision}`); await requireFile(join(revisionPath, "manifest.json"), `Hardware Target '${id}' Revision`);
     const revision = JSON.parse(await Bun.file(join(revisionPath, "manifest.json")).text());
     if (revision.assembly !== target.assembly || revision.controller !== target.controller) throw new Error(`Hardware Target '${id}' must match its ${revisionKind === "policy" ? "Policy" : "Robot"} Revision Assembly and Controller`);
@@ -608,10 +614,12 @@ export async function validateProjectDefinitions(projectDir: string): Promise<Re
       const assembly = await compileAssembly(root, target.assembly); const controller = await loadController(root, target.controller);
       assertProgramControllerCompatible(controller.definition, assembly);
     }
-    const bundlePath = confined(root, `hardware-bundles/${plan.bundle}/manifest.json`); await requireFile(bundlePath, `Capture Plan '${id}' Hardware Bundle`);
-    const bundle = JSON.parse(await Bun.file(bundlePath).text());
-    if (bundle.id !== plan.bundle || bundle.target?.id !== target.id || bundle.target?.assembly !== target.assembly) throw new Error(`Capture Plan '${id}' Hardware Bundle does not match its Target and Assembly`);
-    if (bundle.maximumCaptureMode === "shadow" && plan.mode !== "shadow") throw new Error(`Capture Plan '${id}' cannot actuate a shadow-only Policy Revision Bundle`);
+    if (options.requireRuntimeArtifacts !== false) {
+      const bundlePath = confined(root, `hardware-bundles/${plan.bundle}/manifest.json`); await requireFile(bundlePath, `Capture Plan '${id}' Hardware Bundle`);
+      const bundle = JSON.parse(await Bun.file(bundlePath).text());
+      if (bundle.id !== plan.bundle || bundle.target?.id !== target.id || bundle.target?.assembly !== target.assembly) throw new Error(`Capture Plan '${id}' Hardware Bundle does not match its Target and Assembly`);
+      if (bundle.maximumCaptureMode === "shadow" && plan.mode !== "shadow") throw new Error(`Capture Plan '${id}' cannot actuate a shadow-only Policy Revision Bundle`);
+    }
     if (plan.safety.maximumDecisionLatencyMs !== undefined && plan.safety.maximumDecisionLatencyMs > target.safety.maximumLatencyMs) throw new Error(`Capture Plan '${id}' decision deadline cannot exceed Hardware Target maximumLatencyMs`);
     if (plan.action.maximumSlewPerSecond * plan.action.scale <= 0) throw new Error(`Capture Plan '${id}' Action authority must be positive`);
   }

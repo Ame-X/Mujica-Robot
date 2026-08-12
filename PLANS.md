@@ -44,6 +44,7 @@ coverage.
 
 | Plan | Outcome | Updated |
 | --- | --- | --- |
+| [Portable project closure](plans/portable-project-closure.md) | Made fresh clones distinguish source validity from execution readiness, recover locked authority artifacts by content hash, and prove the boundary with a fresh simulation and Studio in clean-checkout CI. | 2026-08-12 |
 | [Reproducible Run storage](plans/reproducible-run-storage.md) | Made compact, locally rendered Run evidence the default, moved historical Studio playback to WebGL, and reclaimed 76.15 GB from 1,259 verified legacy Runs. | 2026-08-10 |
 | [Live interactive Studio](plans/live-interactive-studio.md) | Let a human and Coding Agent launch, observe, command, perturb, diagnose, and compactly preserve an authoritative local MuJoCo session without a pre-baked full-rate trajectory. | 2026-08-05 |
 | [Repository artifact hygiene](plans/repository-artifact-hygiene.md) | Separated local immutable evidence from Git, retained a 55 MB fixture catalog, reduced the complete push bundle from 188 MB to 13 MB, and installed executable growth limits. | 2026-08-05 |

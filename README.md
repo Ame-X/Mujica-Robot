@@ -22,7 +22,8 @@ claim of hardware readiness.
 
 | I want to… | Read or run |
 | --- | --- |
-| See the current quadruped move | [Run Solo12 locally](#run-solo12-locally) |
+| Smoke the harness quickly | [Run hexapod smoke](#run-hexapod-smoke) |
+| Follow active Solo12 research | [Run Solo12 research locally](#run-solo12-research-locally) |
 | See what exists and what still fails | [Current state](#current-state) |
 | Understand the development loop | [How the loop works](#how-the-loop-works) |
 | Start or inspect a robot project | [Project format](docs/PROJECT_FORMAT.md) |
@@ -30,7 +31,7 @@ claim of hardware readiness.
 | Find a CLI command | [CLI reference](docs/CLI.md) |
 | Understand the codebase | [Architecture](docs/ARCHITECTURE.md) |
 | Browse design decisions | [Documentation map](docs/README.md) |
-| Follow current Solo12 research | [Active plans](PLANS.md) |
+| Follow current Solo12 research plans | [Active plans](PLANS.md) |
 
 ## Current state
 
@@ -57,7 +58,11 @@ The two `current.json` files name content-addressed, immutable Review and Work
 Order directories beside them. They are small pointers so tools and readers do
 not confuse “latest” with mutable evidence.
 
-## Run Solo12 locally
+## Run hexapod smoke
+
+Newcomers should start with the hexapod fixture. It is the default smoke path:
+small enough to validate an install, exercise design render, and run a short
+simulation without Solo12 research dependencies.
 
 You need [Bun](https://bun.sh/), [uv](https://docs.astral.sh/uv/), and Python
 3.11 or newer.
@@ -67,11 +72,54 @@ git clone https://github.com/Ame-X/Mujica-Robot.git
 cd Mujica-Robot
 bun install
 uv sync --project runtime
-bun run mujica validate examples/quadruped
+bun run mujica validate examples/hexapod --runtime-ready
 ```
 
 `validate` checks the authored project before MuJoCo starts. It does not run a
 Benchmark or create a success claim.
+
+Render the compiled embodiment:
+
+```bash
+bun run mujica design render examples/hexapod \
+  --assembly hexapod
+```
+
+Run a short walk:
+
+```bash
+bun run mujica simulate examples/hexapod \
+  --assembly hexapod \
+  --controller tripod-gait \
+  --task forward-walk \
+  --scenario nominal \
+  --seed 1
+```
+
+Optionally open the live workbench:
+
+```bash
+bun run mujica studio examples/hexapod --live
+```
+
+## Run Solo12 research locally
+
+Solo12 is the active research project, not the first knife. Use it after the
+hexapod smoke proves the install, when you are following the locked quadruped
+capability work.
+
+```bash
+bun run mujica validate examples/quadruped
+bun run mujica artifacts inspect examples/quadruped
+bun run mujica artifacts hydrate examples/quadruped
+bun run mujica validate examples/quadruped --runtime-ready
+```
+
+The first validation proves the authored robot source and reports execution
+closure readiness. Hydration downloads only the content-addressed bootstrap
+authority package locked by the project; it does not fetch Runs or experiment
+history. `--runtime-ready` then requires every frozen Policy and current
+governance artifact before any authority-backed workflow begins.
 
 First render the compiled embodiment:
 
@@ -92,7 +140,8 @@ bun run mujica simulate examples/quadruped \
   --seed 4201
 ```
 
-For the shortest human–Agent loop, start the local live workbench directly:
+For the shortest human–Agent loop on this research project, start the local
+live workbench directly:
 
 ```bash
 bun run mujica studio examples/quadruped --live

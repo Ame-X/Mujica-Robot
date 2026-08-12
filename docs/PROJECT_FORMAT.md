@@ -5,6 +5,7 @@ Every project contains `mujica.json` and owns all robot assets it references.
 ```text
 project/
   mujica.json
+  mujica-artifacts.json
   prior-art-study.json
   development-charter.json
   morphology.json
@@ -46,6 +47,19 @@ project/
 ```
 
 IDs use lowercase letters, digits, and hyphens and must match their directory or filename. Relative paths are confined beneath the project or package that owns them. Unknown JSON keys fail validation so typos cannot silently change a robot.
+
+`mujica.json` names one `artifactLock`, normally `mujica-artifacts.json`. The
+lock is the portable execution boundary for immutable generated authority: all
+Policy IDs referenced by Controllers and Authority Profiles plus the Review and
+Work Order selected by their `current.json` pointers. Repository entries must
+already exist; archive entries declare one HTTPS archive, exact byte length,
+expanded byte length, SHA-256, canonical project-relative directory, and exact
+directory hash.
+Default validation accepts verified local entries or recoverable archive
+entries. Runtime-ready validation accepts only verified local entries.
+Hydration never restores Runs, full trajectories, Studio projections, or
+training history; those remain evidence or rebuildable local state rather than
+clone bootstrap.
 
 `mujica.json` also declares the Stage 0 boundary. A real robot-development
 project points `inception.kind = prior-art-study` at a typed study. A Harness

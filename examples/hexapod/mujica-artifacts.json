@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "kind": "mujica-portable-artifact-lock",
+  "project": "hexapod",
+  "archives": [],
+  "artifacts": [
+    {
+      "kind": "development-review",
+      "id": "development-review-81edb8f9e5430aca",
+      "path": "development-reviews/development-review-81edb8f9e5430aca",
+      "hash": "e338587f6a35682d8f45dd744f094b818164fe3cce1b1b9517524c2b695064fd",
+      "source": { "kind": "repository" }
+    }
+  ]
+}

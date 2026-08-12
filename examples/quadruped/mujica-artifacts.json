@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "kind": "mujica-portable-artifact-lock",
+  "project": "quadruped",
+  "archives": [
+    {
+      "id": "quadruped-runtime-closure-v1",
+      "url": "https://github.com/Ame-X/Mujica-Robot/releases/download/portable-closure-v1/mujica-quadruped-closure-v1.tar.gz",
+      "bytes": 2963373,
+      "expandedBytes": 10436233,
+      "sha256": "40d0901babd42dac0e4234f36891d01b2fe4ce51838e287cdc810b11b965ba95"
+    }
+  ],
+  "artifacts": [
+    { "kind": "policy", "id": "articulated-brace-locomotion-62104cabfbc91e7a", "path": "policies/articulated-brace-locomotion-62104cabfbc91e7a", "hash": "4d00c1950451aa5c3463df4640716b1723c9d225c617b1004d80a02a97cdcc69", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "articulated-inverted-escape-64872c025769000b", "path": "policies/articulated-inverted-escape-64872c025769000b", "hash": "04b68b968310db7c9d6fb9e9d174aa42113dd89fc95bbd47ebf265d662ba4160", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "articulated-inverted-escape-7165992fb1a9b8bc", "path": "policies/articulated-inverted-escape-7165992fb1a9b8bc", "hash": "a8139258cc80efd1b4e53fda0e5a8e725de9b40f31d06f9885c23daa3745a12d", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "articulated-inverted-escape-f5d2e2cbb4ede888", "path": "policies/articulated-inverted-escape-f5d2e2cbb4ede888", "hash": "e72e9a98370c82211e76ee11dffc81e61a7b89682b993c946d6088333af18b0f", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "baseline-locomotion-q-f3f505f0da5e8b5b", "path": "policies/baseline-locomotion-q-f3f505f0da5e8b5b", "hash": "80d1570d31f4ce07f19bae9909ae5dd6d04bf3585e85cca735dd9b69b1778ad6", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "calibrated-residual-locomotion-3acdd04e0b238dfc", "path": "policies/calibrated-residual-locomotion-3acdd04e0b238dfc", "hash": "a5a8710b31db5edea63772530d213922f986c8ad99521e17520ce7bfafe534bb", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "capture-calibrated-history-residual-locomotion-30d743e004fc844d", "path": "policies/capture-calibrated-history-residual-locomotion-30d743e004fc844d", "hash": "d33e7130f0800798c5a3fef97144add9416f6c43efab96a6616681fd73174666", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "capture-calibrated-spatial-residual-locomotion-9539500c844b2ddc", "path": "policies/capture-calibrated-spatial-residual-locomotion-9539500c844b2ddc", "hash": "a1a00d2740d507ef03ffbc3a02f79a16b0aefe613cf06cf42a24d9bc75dc3158", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "force-aware-locomotion-q-890a561ecf989a0e", "path": "policies/force-aware-locomotion-q-890a561ecf989a0e", "hash": "8afc8bde0617e3c820c14fefaaa7e5901e113c28ec68704e5782c59e5d5d2944", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "force-residual-locomotion-q-76c2f22faef3812b", "path": "policies/force-residual-locomotion-q-76c2f22faef3812b", "hash": "b1f0c0afb7f0f88d7063f4918d40978c2309cb9880825c8079ee1dddff869aa6", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "forward-residual-locomotion-q-63a26f76f43dc62f", "path": "policies/forward-residual-locomotion-q-63a26f76f43dc62f", "hash": "1c3652e8af4e608f9450f15ee5bbaa03643b83e7964b25a413f4f5e70db3256b", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "integrated-resilience-curriculum-3bd389ded6b6e380", "path": "policies/integrated-resilience-curriculum-3bd389ded6b6e380", "hash": "06a15bf96edb3ba5804da8d3a98f11b2224481d24c36fdb32349ed7f2e10dac3", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "motion-quality-residual-locomotion-478335c4ce7fee99", "path": "policies/motion-quality-residual-locomotion-478335c4ce7fee99", "hash": "c384e92aad25bd7d79ae3b30cbcc64f758dd0ee737191e0c114d62e9da7bcfb1", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "phased-self-righting-residual-5ae0422798bf8d30", "path": "policies/phased-self-righting-residual-5ae0422798bf8d30", "hash": "2e28941cac2c65c6f3b5fbe1fdaa0ce1a21d0f69cee2fd697a56c50acaa04290", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "resilient-mission-residual-8af2efac119bc98c", "path": "policies/resilient-mission-residual-8af2efac119bc98c", "hash": "79de0902e5651f23b2b1714cc5301e9ddc1450c1e66567acf84e9ccf220ba40b", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "self-righting-residual-69de67e6fc24d6b6", "path": "policies/self-righting-residual-69de67e6fc24d6b6", "hash": "1b531a5bba93f5e12e962cb2ae78e5597888896b4ab808b4d0499169d9822515", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "sim-to-real-residual-locomotion-b4b867ba57f0fe64", "path": "policies/sim-to-real-residual-locomotion-b4b867ba57f0fe64", "hash": "6e32f4fa99b3abb6d9509c0bd5afee53ea9260ba2bb7a4869a346f2440b95251", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "solo12-airborne-contact-parameter-7bb372ac621ff347", "path": "policies/solo12-airborne-contact-parameter-7bb372ac621ff347", "hash": "ec6c071da9390a31a96716843d04a51c3a6bc30911fe251d2e0e47801518d926", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-capture-parameter-289cfc6d5cc395ee", "path": "policies/solo12-capture-parameter-289cfc6d5cc395ee", "hash": "825749c2950ab57dc9433eafa72c5f5013dd563ed2286205688cc467a60e1635", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-capture-parameter-f06bbc7e18e6fe8d", "path": "policies/solo12-capture-parameter-f06bbc7e18e6fe8d", "hash": "2649ae3247fa5f9b6df600a959555780a1a2f09881a08c6e37b4f74a05d306e0", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-command-residual-6ac3732b1e3b85d9", "path": "policies/solo12-command-residual-6ac3732b1e3b85d9", "hash": "66e0204c9b85407cfdd06e3bde08350a26895830db48ebac67881c7f9ea8dddd", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-hybrid-residual-20c82525bf46f98d", "path": "policies/solo12-hybrid-residual-20c82525bf46f98d", "hash": "5188a4efaf8b0e473a8657fd25f86631111a604dabd7a305d8ead00960dca511", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-in-motion-impact-clearance-341ab3101e8b7203", "path": "policies/solo12-in-motion-impact-clearance-341ab3101e8b7203", "hash": "6ba2eb98f0f9b1062f5d6657b0b02f8bf97abea0f88b6e9078658f9bcc957b1f", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-in-motion-impact-parameter-d9a7049ffa6384f4", "path": "policies/solo12-in-motion-impact-parameter-d9a7049ffa6384f4", "hash": "4be8e9510b607d75ba896fb322cd1859e17f34139359bb4a188ce64ae5607bb0", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-in-motion-impact-quality-finetune-81d5638609b63377", "path": "policies/solo12-in-motion-impact-quality-finetune-81d5638609b63377", "hash": "1161bd658eb028556b09d72064a809ce428a0804b7856a77b5a2089fb59ee756", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-local-foothold-impact-0545504e9dc84b9d", "path": "policies/solo12-local-foothold-impact-0545504e9dc84b9d", "hash": "6148f5ee8a3e6d94b62a2deee24c4750a09448db3bf60176073941a7e164d21e", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "solo12-support-selected-impact-de4bdacfd8e49e91", "path": "policies/solo12-support-selected-impact-de4bdacfd8e49e91", "hash": "826bb4f062c406ab80732cb45a0a8f0f7a15e36f9b37fed4d93ad0d0cbd1fc7d", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "policy", "id": "spatial-generalized-locomotion-q-ee9daea030ef074a", "path": "policies/spatial-generalized-locomotion-q-ee9daea030ef074a", "hash": "8070f66aad56989dadff145c09a3f1291aa195499547e5b67bd5113bd1532f7d", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "spatial-residual-locomotion-q-51fcc86355fd3dc3", "path": "policies/spatial-residual-locomotion-q-51fcc86355fd3dc3", "hash": "6f983ca56c7920d7ac05906c0310278ba6a60031d3cb879c92b254d7863051f6", "source": { "kind": "repository" } },
+    { "kind": "policy", "id": "upright-residual-locomotion-1d4c901d04ccfabb", "path": "policies/upright-residual-locomotion-1d4c901d04ccfabb", "hash": "35836707ea96bbb5c8ddbfb909d9119824244c05997eda4e6e77c9a377d21399", "source": { "kind": "repository" } },
+    { "kind": "development-review", "id": "development-review-abae284e7735ffa6", "path": "development-reviews/development-review-abae284e7735ffa6", "hash": "680ceae6e8e7c73bec69438d6a55eeddcc92c899f3a78365774a96bfcf6596f9", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } },
+    { "kind": "development-work-order", "id": "development-work-order-857d57654b2b5d7d", "path": "development-work-orders/development-work-order-857d57654b2b5d7d", "hash": "abec67e40958d17d94d3c33a6985677bbd045ad357387ad0c2a1171ecdebdb87", "source": { "kind": "archive", "archive": "quadruped-runtime-closure-v1" } }
+  ]
+}
