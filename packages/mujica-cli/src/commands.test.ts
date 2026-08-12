@@ -32,7 +32,7 @@ function invoke(args: string[]) {
   // Bun 1.3.14 discards captured child output inside bun:test, including
   // explicit pipe and file-descriptor stdio. Shell-owned redirection keeps the
   // CLI subprocess honest without interpolating any command arguments.
-  const result = spawnSync("/bin/zsh", [
+  const result = spawnSync("/bin/sh", [
     "-c",
     'exec "$@" >"$MUJICA_TEST_STDOUT" 2>"$MUJICA_TEST_STDERR"',
     "mujica-test",
