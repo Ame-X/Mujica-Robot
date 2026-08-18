@@ -29,7 +29,7 @@ mujica design analyze <project> --assembly ID [--samples N] [--json]
 mujica design study <project> --study ID [--json]
 mujica design probe <project> --study ID --candidate ID [--json]
 mujica design series <project> --series ID [--json]
-mujica simulate <project> --assembly ID --controller ID --task ID --scenario ID [--seed N] [--checkpoint-steps N]
+mujica simulate <project> [--assembly ID] [--controller ID] [--task ID] [--scenario ID] [--seed N] [--checkpoint-steps N]
 mujica studio <workspace> [--json]
 mujica studio <project> --live [--assembly ID] [--controller ID] [--task ID] [--scenario ID] [--objective ID] [--seed N] [--port N] [--diagnostic-trace] [--json]
 mujica studio <project> ([--run ID] [--compare-run ID] | --research-lab ID [--session ID [--experiment ID]] | --capture ID --episode ID | --twin-audit ID | --authority-counterfactual ID [--case ID]) [--json]
@@ -58,8 +58,8 @@ mujica policy reflex-search <project> --assembly ID --controller ID --policy ID 
 mujica policy-revisions <project> [--json]
 mujica policy-revision inspect <project> --revision ID [--json]
 mujica benchmark lock <project> --benchmark ID [--json]
-mujica evaluate <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]
-mujica diagnose <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]
+mujica evaluate <project> [--assembly ID] [--controller ID] [--benchmark ID] [--checkpoint-steps N] [--json]
+mujica diagnose <project> [--assembly ID] [--controller ID] [--benchmark ID] [--checkpoint-steps N] [--json]
 mujica candidate <project> --candidate ID [--apply] [--json]
 mujica research list <project> [--json]
 mujica research inspect <project> --lab ID [--json]
@@ -74,6 +74,8 @@ mujica revision inspect <project> --revision ID [--json]
 ```
 
 JSON mode emits one schema-versioned value on stdout. Validation/runtime failures use exit code 1; invalid CLI usage uses exit code 2. Artifact-producing commands identify each path and whether it is immutable.
+
+`simulate`, `evaluate`, and `diagnose` fill omitted `--assembly`, `--controller`, `--task`, `--scenario`, and `--benchmark` flags from `mujica.json` `defaults`. Explicit flags still win. If a required field is still missing after that merge, the command fails once and names every missing flag.
 
 `validate` has two deliberate levels. The default validates authored robot
 source, definition references, compiled Assemblies, MuJoCo models, and the

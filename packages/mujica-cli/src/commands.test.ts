@@ -3294,6 +3294,117 @@ describe("agent CLI contract", () => {
     expect(envelope.data.metrics.forwardProgress).toBeGreaterThan(0.3);
   }, 10_000);
 
+  test("simulate, evaluate, and diagnose fill project defaults and fail closed once", async () => {
+    const writeFixture = async (defaults: Record<string, string> | null) => {
+      const project = await mkdtemp(join(tmpdir(), "mujica-cli-defaults-"));
+      const manifest: Record<string, unknown> = {
+        version: 1,
+        id: "cli-defaults",
+        name: "CLI defaults fixture",
+        charter: "development-charter.json",
+        morphology: "morphology.json",
+        artifactLock: "mujica-artifacts.json",
+        inception: {
+          kind: "demo-fixture",
+          purpose: "cli-defaults",
+          promotionGate: "prior-art-study-required",
+        },
+      };
+      if (defaults) manifest.defaults = defaults;
+      await writeFile(join(project, "mujica.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+      await writeFile(join(project, "morphology.json"), `${JSON.stringify({
+        version: 1,
+        project: "cli-defaults",
+        class: "other",
+        baseBody: "base",
+        limbCount: 0,
+        contactPoints: [],
+      }, null, 2)}\n`);
+      return project;
+    };
+    const failureMessage = (result: ReturnType<typeof invoke>) => {
+      const text = result.stderr || result.stdout;
+      const start = text.indexOf("{");
+      const payload = start >= 0 ? text.slice(start) : text;
+      try {
+        return JSON.parse(payload).error.message as string;
+      } catch {
+        return text;
+      }
+    };
+    const defaults = {
+      assembly: "default-assembly",
+      controller: "default-controller",
+      task: "default-task",
+      scenario: "default-scenario",
+      objective: "default-objective",
+      benchmark: "default-benchmark",
+    };
+    const withDefaults = await writeFixture(defaults);
+    const withoutDefaults = await writeFixture(null);
+    const blankDefaults = await writeFixture({
+      assembly: "",
+      controller: "",
+      task: "",
+      scenario: "",
+      objective: "",
+      benchmark: "",
+    });
+    try {
+      const simulated = invoke(["simulate", withDefaults, "--json"]);
+      const simulatedMessage = failureMessage(simulated);
+      expect(simulatedMessage).not.toContain("Missing required --assembly");
+      expect(simulatedMessage).not.toContain("Missing required --controller");
+      expect(simulatedMessage).not.toContain("Missing required --task");
+      expect(simulatedMessage).not.toContain("Missing required --scenario");
+      expect(simulatedMessage).toContain("assemblies/default-assembly.robot.json");
+
+      const overridden = invoke(["simulate", withDefaults, "--assembly", "override-assembly", "--json"]);
+      const overriddenMessage = failureMessage(overridden);
+      expect(overriddenMessage).not.toContain("Missing required");
+      expect(overriddenMessage).toContain("assemblies/override-assembly.robot.json");
+      expect(overriddenMessage).not.toContain("assemblies/default-assembly.robot.json");
+
+      const missingSimulate = invoke(["simulate", withoutDefaults, "--json"]);
+      expect(missingSimulate.code).toBe(1);
+      expect(failureMessage(missingSimulate)).toBe(
+        "Missing required --assembly, --controller, --task, --scenario",
+      );
+      const blankSimulate = invoke(["simulate", blankDefaults, "--json"]);
+      expect(blankSimulate.code).toBe(1);
+      expect(failureMessage(blankSimulate)).toBe(
+        "Missing required --assembly, --controller, --task, --scenario",
+      );
+
+      for (const command of ["evaluate", "diagnose"] as const) {
+        const filled = invoke([command, withDefaults, "--json"]);
+        const filledMessage = failureMessage(filled);
+        expect(filledMessage).not.toContain("Missing required --assembly");
+        expect(filledMessage).not.toContain("Missing required --controller");
+        expect(filledMessage).not.toContain("Missing required --benchmark");
+        expect(filledMessage).toContain("benchmarks/default-benchmark.benchmark.json");
+
+        const overrideBenchmark = invoke([command, withDefaults, "--benchmark", "override-benchmark", "--json"]);
+        const overrideMessage = failureMessage(overrideBenchmark);
+        expect(overrideMessage).not.toContain("Missing required");
+        expect(overrideMessage).toContain("benchmarks/override-benchmark.benchmark.json");
+        expect(overrideMessage).not.toContain("benchmarks/default-benchmark.benchmark.json");
+
+        const missing = invoke([command, withoutDefaults, "--json"]);
+        expect(missing.code).toBe(1);
+        expect(failureMessage(missing)).toBe(
+          "Missing required --assembly, --controller, --benchmark",
+        );
+      }
+    } finally {
+      await Promise.all([
+        rm(withDefaults, { recursive: true, force: true }),
+        rm(withoutDefaults, { recursive: true, force: true }),
+        rm(blankDefaults, { recursive: true, force: true }),
+      ]);
+    }
+  });
+
   test("promoted policies and Policy Revisions expose runtime provenance", async () => {
     const revisionsResult = invoke(["policy-revisions", "examples/quadruped", "--json"]); const revisionsEnvelope = JSON.parse(revisionsResult.stdout); expect(revisionsResult.code).toBe(0); expect(revisionsEnvelope.data.revisions.length).toBeGreaterThan(0);
     const revisions = revisionsEnvelope.data.revisions.sort((a: { appliedAt: string }, b: { appliedAt: string }) => a.appliedAt.localeCompare(b.appliedAt));
