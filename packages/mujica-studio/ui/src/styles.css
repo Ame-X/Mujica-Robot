@@ -12,6 +12,14 @@
   color: #e7edf4;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  /* Sticky Studio header: wrapped nav vs single-row lg bar. */
+  --studio-sticky-header: 132px;
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --studio-sticky-header: 76px;
+  }
 }
 
 * {
@@ -21,6 +29,7 @@
 html {
   min-width: 320px;
   background: #070a0f;
+  scroll-padding-top: calc(var(--studio-sticky-header) + 2.5rem);
 }
 
 body {
