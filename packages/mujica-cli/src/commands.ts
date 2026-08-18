@@ -6,7 +6,7 @@ import {
   type BenchmarkDefinition, type CalibrationDefinition, type CompiledAssembly, type ControllerDefinition, type DesignExperimentSeriesDefinition, type DesignStudyDefinition, type ObjectiveGateId, type ProjectContext, type ResearchDefinition, type ResearchProposal, type ResearchReview, type TrainingDefinition, type TrainingResearchDefinition,
 } from "@mujica/core";
 import { validateProjectDefinitions } from "@mujica/core";
-import { success, type Artifact } from "./contract";
+import { success, type Artifact, type NextAction } from "./contract";
 import { verifyHardwareBundleIntegrity, verifyHardwareCaptureIntegrity } from "./hardware";
 import { defaultReplaySettings, dependencyLockHash, evaluatorSourceHash, harnessDependencyLockHash, harnessSourceHash, invokeRuntime, runtimeCompiled, runtimeSourceHash, runtimeVersion, trainingSourceHash } from "./runtime";
 import { assertCurrentGovernanceArtifacts, pruneReplayCache, pruneStudioCache, writeStudioSnapshot, type ResearchTimelineInput } from "@mujica/studio";
@@ -1933,6 +1933,32 @@ export async function assemblyCompareCommand(projectDir: string, from: string, t
   const project = await loadProject(projectDir); return success("assembly.compare", await compareAssemblies(project.rootDir, from, to), project);
 }
 
+export function simulateHistoricalStudioAction(projectRootDir: string, runId: string): NextAction {
+  return {
+    id: "open-historical-studio",
+    description: "Inspect this immutable Run in read-only historical Studio",
+    argv: ["studio", projectRootDir, "--run", runId],
+    effect: "read-only",
+  };
+}
+
+export function formatSimulateHuman(
+  data: { runId?: string; score: { total: unknown }; metrics: { survivalRate: unknown }; artifactPath: string },
+  projectRootDir?: string,
+): string {
+  const lines = [
+    `run=${data.runId}`,
+    `score=${data.score.total}`,
+    `survival=${data.metrics.survivalRate}`,
+    `artifact=${data.artifactPath}`,
+    "note=not a locked Benchmark; simulate is not promotion",
+  ];
+  if (typeof data.runId === "string" && data.runId.length > 0 && projectRootDir) {
+    lines.push(`next=mujica studio ${JSON.stringify(projectRootDir)} --run ${data.runId}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 export async function simulateCommand(projectDir: string, options: { assembly: string; controller: string; task: string; scenario: string; objective?: string; seed: number; checkpointSteps?: number; fullTrajectory?: boolean }) {
   const project = await loadProject(projectDir); const assembly = await compileAssembly(project.rootDir, options.assembly); const objective = options.objective ?? project.manifest.defaults.objective;
   const { request } = await baseRequest(
@@ -1948,7 +1974,10 @@ export async function simulateCommand(projectDir: string, options: { assembly: s
     options.fullTrajectory ? "diagnostic-full-v1" : "compact-replay-v1",
   );
   const result = await invokeRuntime("simulate", request);
-  return success("simulate", result, project, [projectArtifact("simulation-run", result.runId, result.artifactPath, true)]);
+  const nextActions = typeof result.runId === "string" && result.runId
+    ? [simulateHistoricalStudioAction(project.rootDir, result.runId)]
+    : [];
+  return success("simulate", result, project, [projectArtifact("simulation-run", result.runId, result.artifactPath, true)], nextActions);
 }
 
 // authority-source:training-orchestration:start
