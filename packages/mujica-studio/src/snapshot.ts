@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { copyFile, link, lstat, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
-import { assessProjectInception, atomicDirectory, compileAssembly, confined, controllerSourceIdentity, developmentReviewSchema, developmentWorkOrderSchema, hashJson, humanObservationDraftSchema, listAssemblyIds, listComponentIds, loadComponent, loadDevelopmentCharter, loadProject, researchReviewSchema, sha256, writeJson, type DevelopmentReview, type DevelopmentWorkOrder, type ResearchReview } from "@mujica/core";
+import { assessProjectInception, atomicDirectory, compileAssembly, confined, controllerSourceIdentity, developmentReviewSchema, developmentWorkOrderSchema, hashJson, humanObservationDraftSchema, listAssemblyIds, listComponentIds, loadComponent, loadDevelopmentCharter, loadProject, missingCurrentArtifactError, MissingCurrentArtifactError, researchReviewSchema, sha256, writeJson, type DevelopmentReview, type DevelopmentWorkOrder, type ResearchReview } from "@mujica/core";
 import { copyStudioRendererBundle, ensureStudioRendererBundle, reactStudioHtml, studioRendererSourceHash } from "./renderer";
 
 async function exists(path: string): Promise<boolean> {
@@ -343,6 +343,11 @@ async function policyArtifacts(projectRoot: string): Promise<Array<Record<string
   return values;
 }
 
+export type LoadedCurrentArtifact<T> = {
+  value: T | null;
+  diagnostic: MissingCurrentArtifactError | null;
+};
+
 export async function currentDevelopmentReview(projectDirectory: string): Promise<{ manifest: Record<string, any>; review: DevelopmentReview } | null> {
   const root = join(projectDirectory, "development-reviews");
   const currentPath = join(root, "current.json");
@@ -350,6 +355,9 @@ export async function currentDevelopmentReview(projectDirectory: string): Promis
   const current = JSON.parse(await readFile(currentPath, "utf8"));
   if (current.version !== 1 || typeof current.id !== "string" || !/^development-review-[a-f0-9]{16}$/.test(current.id)) throw new Error("Current Development Review pointer is invalid");
   const directory = join(root, current.id);
+  if (!(await exists(join(directory, "manifest.json"))) || !(await exists(join(directory, "review.json")))) {
+    throw await missingCurrentArtifactError(projectDirectory, "development-review", current.id);
+  }
   const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
   const review = developmentReviewSchema.parse(JSON.parse(await readFile(join(directory, "review.json"), "utf8")));
   const reviewHash = hashJson(review);
@@ -386,6 +394,9 @@ export async function currentDevelopmentWorkOrder(projectDirectory: string, deve
   const current = JSON.parse(await readFile(currentPath, "utf8"));
   if (current.version !== 1 || typeof current.id !== "string" || !/^development-work-order-[a-f0-9]{16}$/.test(current.id)) throw new Error("Current Development Work Order pointer is invalid");
   const directory = join(root, current.id);
+  if (!(await exists(join(directory, "manifest.json"))) || !(await exists(join(directory, "work-order.json")))) {
+    throw await missingCurrentArtifactError(projectDirectory, "development-work-order", current.id);
+  }
   const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
   const rawWorkOrder = JSON.parse(await readFile(join(directory, "work-order.json"), "utf8"));
   const workOrderHash = hashJson(rawWorkOrder);
@@ -399,9 +410,36 @@ export async function currentDevelopmentWorkOrder(projectDirectory: string, deve
     || manifest.completed !== true
     || current.id !== `development-work-order-${workOrderHash.slice(0, 16)}`
   ) throw new Error(`Development Work Order '${current.id}' failed integrity verification`);
-  const review = developmentReview ?? await currentDevelopmentReview(projectDirectory);
+  const review = developmentReview === undefined ? await currentDevelopmentReview(projectDirectory) : developmentReview;
   if (!review || workOrder.review.id !== review.manifest.id || workOrder.review.hash !== review.manifest.reviewHash) return null;
   return { manifest, workOrder };
+}
+
+async function loadCurrentArtifact<T>(load: () => Promise<T | null>): Promise<LoadedCurrentArtifact<T>> {
+  try {
+    return { value: await load(), diagnostic: null };
+  } catch (error) {
+    if (error instanceof MissingCurrentArtifactError) return { value: null, diagnostic: error };
+    throw error;
+  }
+}
+
+export async function loadCurrentDevelopmentReview(
+  projectDirectory: string,
+): Promise<LoadedCurrentArtifact<{ manifest: Record<string, any>; review: DevelopmentReview }>> {
+  return await loadCurrentArtifact(() => currentDevelopmentReview(projectDirectory));
+}
+
+export async function loadCurrentDevelopmentWorkOrder(
+  projectDirectory: string,
+  developmentReview?: Awaited<ReturnType<typeof currentDevelopmentReview>>,
+): Promise<LoadedCurrentArtifact<{ manifest: Record<string, any>; workOrder: DevelopmentWorkOrder }>> {
+  return await loadCurrentArtifact(() => currentDevelopmentWorkOrder(projectDirectory, developmentReview));
+}
+
+export async function assertCurrentGovernanceArtifacts(projectDirectory: string): Promise<void> {
+  const review = await currentDevelopmentReview(projectDirectory);
+  await currentDevelopmentWorkOrder(projectDirectory, review);
 }
 
 async function humanObservationManifests(root: string): Promise<Array<Record<string, any>>> {
@@ -1009,13 +1047,13 @@ export async function buildStudioSnapshot(projectDirectory: string, options: Stu
   const selectedTwinAudit = options.twinAudit && selectedHardwareCapture
     ? await validateTwinAuditInput(options.twinAudit, selectedHardwareCapture)
     : null;
-  const developmentReview = await currentDevelopmentReview(project.rootDir);
+  const developmentReview = (await loadCurrentDevelopmentReview(project.rootDir)).value;
   return {
     version: 10, kind: "mujica-studio-snapshot", renderer: { id: "mujica-studio-react-v2", sourceHash: await studioRendererSourceHash(studioHtml.toString()) }, project: project.manifest,
     projectInception: await assessProjectInception(project.rootDir),
     charter: await loadDevelopmentCharter(project.rootDir),
     developmentReview,
-    developmentWorkOrder: await currentDevelopmentWorkOrder(project.rootDir, developmentReview),
+    developmentWorkOrder: (await loadCurrentDevelopmentWorkOrder(project.rootDir, developmentReview)).value,
     currentDesignStudy: await currentLocalArtifact(project.rootDir, "design-studies"),
     currentDesignProbe: await currentLocalArtifact(project.rootDir, "design-probes"),
     currentDesignSeries: await currentLocalArtifact(project.rootDir, "design-series"),

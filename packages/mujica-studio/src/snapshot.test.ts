@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { hashJson, sha256 } from "@mujica/core";
-import { buildStudioSnapshot, pruneReplayCache, pruneStudioCache, sortResearchSessionsChronologically, writeStudioSnapshot } from "./snapshot";
+import { hashJson, MissingCurrentArtifactError, sha256 } from "@mujica/core";
+import { buildStudioSnapshot, currentDevelopmentReview, currentDevelopmentWorkOrder, pruneReplayCache, pruneStudioCache, sortResearchSessionsChronologically, writeStudioSnapshot } from "./snapshot";
 import { writeWorkspaceStudioSnapshot } from "./workspace";
 
 const project = resolve(import.meta.dir, "../../../examples/quadruped");
@@ -174,10 +174,130 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("New Project");
     expect(html).toContain("['project','create'");
     expect(html).toContain("Each robot owns its Charter, source, and evidence");
+    const quadruped = result.snapshot.projects.find((item) => item.id === "quadruped");
+    const lockedReviewPath = join(workspace, "quadruped", "development-reviews", "development-review-abae284e7735ffa6", "manifest.json");
+    if (await readOptionalBytes(lockedReviewPath)) {
+      expect(quadruped?.developmentReview).not.toBeNull();
+    } else {
+      expect(quadruped?.developmentReview).toBeNull();
+      expect(quadruped?.diagnostics).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          kind: "development-review",
+          id: "development-review-abae284e7735ffa6",
+          state: "recoverable",
+        }),
+        expect.objectContaining({
+          kind: "development-work-order",
+          id: "development-work-order-857d57654b2b5d7d",
+          state: "recoverable",
+        }),
+      ]));
+      expect(quadruped?.nextActions[0]).toMatchObject({
+        id: "artifacts.hydrate",
+        argv: ["artifacts", "hydrate", join(workspace, "quadruped")],
+        effect: "creates-artifact",
+      });
+      expect(html).toContain("REVIEW RECOVERABLE");
+      expect(html).toContain("WORK ORDER RECOVERABLE");
+      expect(html).toContain("mujica artifacts hydrate");
+    }
     expect(await readOptionalBytes(
       join(workspace, ".mujica", "studio", "current-workspace.json"),
     )).toEqual(publishedPointer);
   }, 15_000);
+
+  test("fails closed when the current Review is a locked recoverable archive artifact", async () => {
+    const temporary = await mkdtemp(join(tmpdir(), "mujica-missing-review-"));
+    const reviewId = "development-review-aaaaaaaaaaaaaaaa";
+    const workOrderId = "development-work-order-bbbbbbbbbbbbbbbb";
+    try {
+      await writeFile(join(temporary, "mujica.json"), JSON.stringify({
+        version: 1,
+        id: "fixture",
+        name: "Missing Review Fixture",
+        charter: "development-charter.json",
+        morphology: "morphology.json",
+        artifactLock: "mujica-artifacts.json",
+        inception: {
+          kind: "demo-fixture",
+          purpose: "Exercise a missing locked current Review",
+          promotionGate: "prior-art-study-required",
+        },
+        defaults: {
+          assembly: "fixture",
+          controller: "fixture",
+          task: "fixture",
+          scenario: "fixture",
+          objective: "fixture",
+          benchmark: "fixture",
+        },
+      }));
+      await writeFile(join(temporary, "mujica-artifacts.json"), JSON.stringify({
+        version: 1,
+        kind: "mujica-portable-artifact-lock",
+        project: "fixture",
+        archives: [{
+          id: "closure-v1",
+          url: "https://example.com/closure.tar.gz",
+          bytes: 1,
+          expandedBytes: 1,
+          sha256: "0".repeat(64),
+        }],
+        artifacts: [
+          {
+            kind: "development-review",
+            id: reviewId,
+            path: `development-reviews/${reviewId}`,
+            hash: "1".repeat(64),
+            source: { kind: "archive", archive: "closure-v1" },
+          },
+          {
+            kind: "development-work-order",
+            id: workOrderId,
+            path: `development-work-orders/${workOrderId}`,
+            hash: "2".repeat(64),
+            source: { kind: "archive", archive: "closure-v1" },
+          },
+        ],
+      }));
+      await mkdir(join(temporary, "controllers"));
+      await mkdir(join(temporary, "development-reviews"));
+      await mkdir(join(temporary, "development-work-orders"));
+      await writeFile(join(temporary, "development-reviews", "current.json"), JSON.stringify({
+        version: 1,
+        id: reviewId,
+        reviewHash: "a".repeat(64),
+      }));
+      await writeFile(join(temporary, "development-work-orders", "current.json"), JSON.stringify({
+        version: 1,
+        id: workOrderId,
+        workOrderHash: "b".repeat(64),
+      }));
+
+      await expect(currentDevelopmentReview(temporary)).rejects.toMatchObject({
+        name: "MissingCurrentArtifactError",
+        code: "artifact.current-missing",
+        kind: "development-review",
+        artifactId: reviewId,
+        state: "recoverable",
+        nextActions: [{
+          id: "artifacts.hydrate",
+          argv: ["artifacts", "hydrate", temporary],
+          effect: "creates-artifact",
+        }],
+      });
+      await expect(currentDevelopmentReview(temporary)).rejects.toBeInstanceOf(MissingCurrentArtifactError);
+      await expect(currentDevelopmentReview(temporary)).rejects.toThrow(/locked recoverable archive artifact/);
+      await expect(currentDevelopmentWorkOrder(temporary, null)).rejects.toMatchObject({
+        name: "MissingCurrentArtifactError",
+        kind: "development-work-order",
+        artifactId: workOrderId,
+        state: "recoverable",
+      });
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
 
   test("projects real robot evidence into a deterministic offline debugger", async () => {
     const publishedPointer = await readOptionalBytes(

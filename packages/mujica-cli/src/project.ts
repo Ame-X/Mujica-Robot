@@ -826,14 +826,29 @@ export async function projectCreateCommand(workspaceDirectory: string, input: { 
 export async function workspaceStudioCommand(workspaceDirectory: string) {
   const workspace = await loadWorkspace(workspaceDirectory);
   const result = await writeWorkspaceStudioSnapshot(workspace.rootDir);
+  const nextActions = [];
+  const seen = new Set<string>();
+  for (const project of result.snapshot.projects) {
+    for (const action of project.nextActions) {
+      const key = action.argv.join("\0");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      nextActions.push(action);
+    }
+  }
   return success("studio", {
     id: result.id,
     workspace: workspace.manifest,
-    projects: result.snapshot.projects.map((project) => ({ id: project.id, name: project.name, studio: project.studio?.id ?? null })),
+    projects: result.snapshot.projects.map((project) => ({
+      id: project.id,
+      name: project.name,
+      studio: project.studio?.id ?? null,
+      diagnostics: project.diagnostics,
+    })),
     indexPath: result.indexPath,
     openPath: result.openPath,
     retention: result.retention,
-  }, undefined, [{ kind: "workspace-studio-snapshot", id: result.id, path: result.path, immutable: false }]);
+  }, undefined, [{ kind: "workspace-studio-snapshot", id: result.id, path: result.path, immutable: false }], nextActions);
 }
 
 export async function workspaceStudioGcCommand(workspaceDirectory: string, options: StudioCachePruneOptions = {}) {

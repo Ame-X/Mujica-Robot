@@ -151,3 +151,72 @@ export function assertPortableClosure(inspection: PortableClosureInspection, mod
   if (failures.length === 0) return;
   throw new Error(`${mode === "portable" ? "Portable" : "Runtime-ready"} Artifact closure failed: ${failures.map((item) => `${item.kind}/${item.id}=${item.state}`).join(", ")}`);
 }
+
+export type CurrentGovernanceKind = "development-review" | "development-work-order";
+
+export type CurrentArtifactNextAction = {
+  id: string;
+  description: string;
+  argv: string[];
+  effect: "creates-artifact";
+};
+
+export class MissingCurrentArtifactError extends Error {
+  readonly code = "artifact.current-missing" as const;
+  readonly kind: CurrentGovernanceKind;
+  readonly artifactId: string;
+  readonly state: PortableArtifactState | "absent";
+  readonly projectDir: string;
+  readonly nextActions: CurrentArtifactNextAction[];
+
+  constructor(options: {
+    projectDir: string;
+    kind: CurrentGovernanceKind;
+    id: string;
+    state: PortableArtifactState | "absent";
+  }) {
+    const label = options.kind === "development-review" ? "Development Review" : "Development Work Order";
+    const recoverable = options.state === "recoverable";
+    super(
+      recoverable
+        ? `Current ${label} '${options.id}' is a locked recoverable archive artifact and is not present. Restore it with mujica artifacts hydrate ${options.projectDir}`
+        : `Current ${label} '${options.id}' is not present`,
+    );
+    this.name = "MissingCurrentArtifactError";
+    this.kind = options.kind;
+    this.artifactId = options.id;
+    this.state = options.state;
+    this.projectDir = options.projectDir;
+    this.nextActions = recoverable
+      ? [{
+          id: "artifacts.hydrate",
+          description: `Hydrate locked ${label} '${options.id}' from the project's portable Artifact archive`,
+          argv: ["artifacts", "hydrate", options.projectDir],
+          effect: "creates-artifact",
+        }]
+      : [];
+  }
+}
+
+export async function inspectCurrentArtifactPresence(
+  projectDir: string,
+  kind: CurrentGovernanceKind,
+  id: string,
+): Promise<{ state: PortableArtifactState | "absent" }> {
+  try {
+    const inspection = await inspectPortableClosure(projectDir);
+    const artifact = inspection.artifacts.find((item) => item.kind === kind && item.id === id);
+    return { state: artifact?.state ?? "absent" };
+  } catch {
+    return { state: "absent" };
+  }
+}
+
+export async function missingCurrentArtifactError(
+  projectDir: string,
+  kind: CurrentGovernanceKind,
+  id: string,
+): Promise<MissingCurrentArtifactError> {
+  const { state } = await inspectCurrentArtifactPresence(projectDir, kind, id);
+  return new MissingCurrentArtifactError({ projectDir, kind, id, state });
+}

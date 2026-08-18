@@ -9,7 +9,7 @@ import { validateProjectDefinitions } from "@mujica/core";
 import { success, type Artifact } from "./contract";
 import { verifyHardwareBundleIntegrity, verifyHardwareCaptureIntegrity } from "./hardware";
 import { defaultReplaySettings, dependencyLockHash, evaluatorSourceHash, harnessDependencyLockHash, harnessSourceHash, invokeRuntime, runtimeCompiled, runtimeSourceHash, runtimeVersion, trainingSourceHash } from "./runtime";
-import { pruneReplayCache, pruneStudioCache, writeStudioSnapshot, type ResearchTimelineInput } from "@mujica/studio";
+import { assertCurrentGovernanceArtifacts, pruneReplayCache, pruneStudioCache, writeStudioSnapshot, type ResearchTimelineInput } from "@mujica/studio";
 import { loadReflexSearch } from "./reflex-artifact";
 import {
   loadFrozenPolicyCheckpoint,
@@ -230,7 +230,9 @@ export async function studioCommand(
   },
   authorityCounterfactual?: Record<string, any>,
 ) {
-  const project = await loadProject(projectDir); const runIds = await listManifestDirectories(join(project.rootDir, "runs")); const runId = run ?? runIds.at(-1);
+  const project = await loadProject(projectDir);
+  await assertCurrentGovernanceArtifacts(project.rootDir);
+  const runIds = await listManifestDirectories(join(project.rootDir, "runs")); const runId = run ?? runIds.at(-1);
   if (!runId) throw new Error("Studio requires at least one completed Simulation Run");
 
   const render = async (selectedRunId: string) => {

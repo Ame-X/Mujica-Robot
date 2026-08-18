@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -356,6 +356,106 @@ describe("agent CLI contract", () => {
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "project.create")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "project.list")).toBe(true);
   });
+
+  test("single-project Studio fails closed when the current Review is a recoverable archive", async () => {
+    const temporary = await mkdtemp(join(tmpdir(), "mujica-cli-missing-review-"));
+    const reviewId = "development-review-aaaaaaaaaaaaaaaa";
+    try {
+      await writeFile(join(temporary, "mujica.json"), JSON.stringify({
+        version: 1,
+        id: "fixture",
+        name: "Missing Review Fixture",
+        charter: "development-charter.json",
+        morphology: "morphology.json",
+        artifactLock: "mujica-artifacts.json",
+        inception: {
+          kind: "demo-fixture",
+          purpose: "Exercise a missing locked current Review",
+          promotionGate: "prior-art-study-required",
+        },
+        defaults: {
+          assembly: "fixture",
+          controller: "fixture",
+          task: "fixture",
+          scenario: "fixture",
+          objective: "fixture",
+          benchmark: "fixture",
+        },
+      }));
+      await writeFile(join(temporary, "mujica-artifacts.json"), JSON.stringify({
+        version: 1,
+        kind: "mujica-portable-artifact-lock",
+        project: "fixture",
+        archives: [{
+          id: "closure-v1",
+          url: "https://example.com/closure.tar.gz",
+          bytes: 1,
+          expandedBytes: 1,
+          sha256: "0".repeat(64),
+        }],
+        artifacts: [{
+          kind: "development-review",
+          id: reviewId,
+          path: `development-reviews/${reviewId}`,
+          hash: "1".repeat(64),
+          source: { kind: "archive", archive: "closure-v1" },
+        }],
+      }));
+      await mkdir(join(temporary, "controllers"));
+      await mkdir(join(temporary, "development-reviews"));
+      await writeFile(join(temporary, "development-reviews", "current.json"), JSON.stringify({
+        version: 1,
+        id: reviewId,
+        reviewHash: "a".repeat(64),
+      }));
+
+      const result = invoke(["studio", temporary, "--json"]);
+      expect(result.code).toBe(1);
+      const envelope = JSON.parse(result.stderr.slice(result.stderr.indexOf("{")));
+      expect(envelope).toMatchObject({
+        ok: false,
+        command: "studio",
+        error: {
+          code: "operation.failed",
+          message: expect.stringContaining("locked recoverable archive artifact"),
+        },
+        nextActions: [{
+          id: "artifacts.hydrate",
+          argv: ["artifacts", "hydrate", temporary],
+          effect: "creates-artifact",
+        }],
+      });
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+
+  test("Workspace Studio isolates an unhydrated child project's missing current Review", () => {
+    const result = invoke(["studio", "examples", "--json"]);
+    expect(result.code).toBe(0);
+    const envelope = JSON.parse(result.stdout);
+    expect(envelope.ok).toBe(true);
+    expect(envelope.data.projects.map((item: { id: string }) => item.id)).toEqual(["hexapod", "quadruped"]);
+    expect(envelope.data.projects.find((item: { id: string }) => item.id === "hexapod")?.studio).toBeTruthy();
+    const quadrupedReviewPresent = existsSync(resolve(root, "examples/quadruped/development-reviews/development-review-abae284e7735ffa6/manifest.json"));
+    const quadruped = envelope.data.projects.find((item: { id: string; diagnostics?: Array<{ state: string }> }) => item.id === "quadruped");
+    if (quadrupedReviewPresent) {
+      expect(quadruped?.diagnostics ?? []).toEqual([]);
+    } else {
+      expect(quadruped?.diagnostics).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          kind: "development-review",
+          id: "development-review-abae284e7735ffa6",
+          state: "recoverable",
+        }),
+      ]));
+      expect(envelope.nextActions[0]).toMatchObject({
+        id: "artifacts.hydrate",
+        argv: ["artifacts", "hydrate", resolve(root, "examples/quadruped")],
+        effect: "creates-artifact",
+      });
+    }
+  }, 30_000);
 
   test("Studio cache GC has a non-mutating compact dry-run", () => {
     const result = invoke(["studio", "gc", "examples/quadruped", "--keep", "10000", "--dry-run", "--json"]);
