@@ -408,6 +408,15 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("Review-guided Development Work Order");
     expect(html).toContain("Copy run command");
     expect(html).toContain("mujica-development-work-order-context");
+    expect(html).toContain("const workOrderMissing=DR?");
+    expect(html).not.toContain("q('#development-work-order-blockers').innerHTML='<div class=\"muted\">Generate a current Review first.</div>'");
+    expect(html).toContain("q('#copy-design-cycle').title=designCycleMissing");
+    expect(html).toContain("q('#copy-development-work-order').title=workOrderMissing");
+    expect(html).toContain("q('#copy-policy-context').title='No frozen Policy artifacts.'");
+    expect(html).toContain('<code class="cli" title="Click to copy">mujica design study . --study ID</code>');
+    expect(html).toContain('<code class="cli" title="Click to copy">mujica project work .</code>');
+    expect(html).toContain("code.cli{cursor:pointer}");
+    expect(html).not.toContain("code{cursor:pointer}");
     expect(html).toContain("Attention queue");
     expect(html).toContain("Human observation → Agent hypothesis");
     expect(html).toContain("Human hypothesis → governed Research Brief");
@@ -507,6 +516,15 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("the Charter Review remains the whole-robot acceptance authority");
     expect(html).toContain("mujica-development-review-context");
     expect(html).toContain("visualInput:'hypothesis-only'");
+    expect(html).toContain("const workOrderMissing=DR?");
+    expect(html).not.toContain("q('#development-work-order-blockers').innerHTML='<div class=\"muted\">Generate a current Review first.</div>'");
+    expect(html).toContain("q('#copy-design-cycle').title=designCycleMissing");
+    expect(html).toContain("q('#copy-development-work-order').title=workOrderMissing");
+    expect(html).toContain("q('#copy-policy-context').title='No frozen Policy artifacts.'");
+    expect(html).toContain('<code class="cli" title="Click to copy">mujica design study . --study ID</code>');
+    expect(html).toContain('<code class="cli" title="Click to copy">mujica project work .</code>');
+    expect(html).toContain("code.cli{cursor:pointer}");
+    expect(html).not.toContain("code{cursor:pointer}");
   });
 
   test("refuses to invent a missing run", async () => {
