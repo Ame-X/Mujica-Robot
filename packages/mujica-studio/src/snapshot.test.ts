@@ -525,6 +525,12 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain('<code class="cli" title="Click to copy">mujica project work .</code>');
     expect(html).toContain("code.cli{cursor:pointer}");
     expect(html).not.toContain("code{cursor:pointer}");
+    expect(html).toContain("Robot Revision lineage");
+    expect(html).toContain("Training and Policy artifacts");
+    expect(html).toContain("Development Candidates");
+    expect(html).toContain("No revisions.");
+    expect(html).toContain("No Policy artifacts.");
+    expect(html).toContain("No Candidates.");
   });
 
   test("refuses to invent a missing run", async () => {
