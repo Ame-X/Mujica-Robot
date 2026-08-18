@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowRight, GitCompareArrows, PlaySquare, Search } from "lucide-react";
+import { ArrowRight, Copy, GitCompareArrows, PlaySquare, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PageHeading, RouteError, RouteLoading } from "@/components/page-state";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,7 @@ import type { RunsRouteData, StudioRouteManifest } from "@/types";
 export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React.JSX.Element {
   const { data, error, loading } = useRouteData<RunsRouteData>(manifest.paths.runs);
   const [query, setQuery] = React.useState("");
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
   if (loading || !data && !error) return <RouteLoading label="Loading immutable Run ledger" />;
   if (error) return <RouteError error={error} />;
   if (!data) return <RouteLoading />;
@@ -49,6 +50,7 @@ export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React
         <CardContent className="divide-y divide-white/[0.06] p-0">
           {filtered.map((run) => {
             const packagedRun = packaged.get(run.id);
+            const command = `mujica studio . --run ${run.id}`;
             return (
               <div key={run.id} className="grid gap-3 px-5 py-4 lg:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(7rem,0.5fr))_auto] lg:items-center">
                 <div className="min-w-0">
@@ -82,7 +84,20 @@ export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React
                     </Link>
                   </Button>
                 ) : (
-                  <span className="text-right text-[11px] text-slate-600">regenerate Studio to inspect</span>
+                  <div className="flex min-w-0 flex-col items-stretch gap-1.5 lg:max-w-xs lg:justify-self-end">
+                    <span className="text-[11px] leading-4 text-slate-600">not packaged in this Studio</span>
+                    <code className="block overflow-x-auto rounded-xl border border-white/[0.08] bg-black/30 px-2.5 py-1.5 text-left text-xs text-slate-300">
+                      {command}
+                    </code>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(command).then(() => setCopiedId(run.id));
+                      }}
+                    >
+                      <Copy className="size-3.5" /> {copiedId === run.id ? "Copied" : "Copy command"}
+                    </Button>
+                  </div>
                 )}
               </div>
             );
