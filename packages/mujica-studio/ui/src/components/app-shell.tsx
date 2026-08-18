@@ -66,7 +66,7 @@ export function AppShell({ manifest }: { manifest: StudioRouteManifest }): React
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1680px] px-5 py-7 md:px-8 md:py-9">
+      <main className="mx-auto max-w-[1680px] [scroll-margin-top:var(--studio-sticky-header)] px-5 py-7 md:px-8 md:py-9">
         <Outlet />
       </main>
 
