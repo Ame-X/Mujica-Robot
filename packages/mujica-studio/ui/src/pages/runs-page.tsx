@@ -43,12 +43,27 @@ export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React
           placeholder="Filter by immutable Run id…"
           className="h-12 w-full bg-transparent text-sm text-slate-200 outline-none placeholder:text-slate-600"
         />
+        {query ? (
+          <Button type="button" variant="ghost" size="sm" onClick={() => setQuery("")}>
+            Clear
+          </Button>
+        ) : null}
         <Badge variant="secondary">{filtered.length} / {data.runs.length}</Badge>
       </div>
 
       <Card className="overflow-hidden">
         <CardContent className="divide-y divide-white/[0.06] p-0">
-          {filtered.map((run) => {
+          {query.trim() && filtered.length === 0 ? (
+            <div className="px-5 py-4">
+              <p className="text-sm text-slate-200">No Runs match “{query.trim()}”.</p>
+              <p className="mt-1 text-sm leading-6 text-slate-500">
+                The ledger still has {data.runs.length} immutable {data.runs.length === 1 ? "row" : "rows"}. Clear the filter to see them.
+              </p>
+              <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setQuery("")}>
+                Clear filter
+              </Button>
+            </div>
+          ) : filtered.map((run) => {
             const packagedRun = packaged.get(run.id);
             const command = `mujica studio . --run ${run.id}`;
             return (
