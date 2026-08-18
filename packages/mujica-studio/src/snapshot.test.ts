@@ -507,6 +507,12 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("the Charter Review remains the whole-robot acceptance authority");
     expect(html).toContain("mujica-development-review-context");
     expect(html).toContain("visualInput:'hypothesis-only'");
+    expect(html).toContain("Robot Revision lineage");
+    expect(html).toContain("Training and Policy artifacts");
+    expect(html).toContain("Development Candidates");
+    expect(html).toContain("No revisions.");
+    expect(html).toContain("No Policy artifacts.");
+    expect(html).toContain("No Candidates.");
   });
 
   test("refuses to invent a missing run", async () => {
