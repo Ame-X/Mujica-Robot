@@ -403,6 +403,8 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("Self-righting robot replay · exact fallen pose");
     expect(html).toContain("Single immutable Run; add --compare-run only when a meaningful same-scenario baseline exists.");
     expect(html).toContain("q('#comparison-card').hidden=!B.run");
+    expect(html).toContain("['Compared Runs',B.run?2:0]");
+    expect(html).not.toContain("B.run?2:A.run?1:0");
     expect(html).toContain("Top-down path");
     expect(html).toContain("Research Lab ledger");
     expect(html).toContain("Review-guided Development Work Order");
@@ -507,7 +509,13 @@ describe("read-only Studio snapshot", () => {
     });
     expect(result.snapshot.developmentReview?.manifest.id).toMatch(/^development-review-[a-f0-9]{16}$/);
     expect(result.snapshot.developmentReview?.manifest.reviewHash).toBe(hashJson(result.snapshot.developmentReview?.review));
+    expect(result.snapshot.comparisonRun).toBeNull();
+    const projectRoute = JSON.parse(await readFile(join(result.path, "data", "project.json"), "utf8"));
+    expect(projectRoute.comparisonRunId).toBeNull();
+    await expect(readFile(join(result.path, "data", "compare.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     const html = await readFile(join(result.path, "legacy.html"), "utf8");
+    expect(html).toContain("['Compared Runs',B.run?2:0]");
+    expect(html).not.toContain("B.run?2:A.run?1:0");
     expect(html).toContain("Executable Development Review");
     expect(html).toContain("Compiled design envelope");
     expect(html).toContain("Observed capability stages");
@@ -542,6 +550,8 @@ describe("read-only Studio snapshot", () => {
     expect(result.snapshot.selectedRun?.id).toBe("run-e8bd80892b0f0123");
     expect(result.snapshot.comparisonRun?.id).toBe("run-0307db1a1c3dc228");
     const html = await readFile(join(result.path, "legacy.html"), "utf8");
+    expect(html).toContain("['Compared Runs',B.run?2:0]");
+    expect(html).not.toContain("B.run?2:A.run?1:0");
     expect(html).toContain("shared simulation time");
     expect(html).toContain("Motion-quality deltas");
     expect(html).toContain("mujica-run-comparison-context");
