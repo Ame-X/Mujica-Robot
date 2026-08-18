@@ -1,8 +1,17 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { atomicDirectory, hashJson, listWorkspaceProjects, loadDevelopmentCharter, loadWorkspace, sha256, writeJson } from "@mujica/core";
-import { linkDerivedTree, pruneWorkspaceStudioCache, writeStudioSnapshot } from "./snapshot";
-import { currentDevelopmentReview, currentDevelopmentWorkOrder } from "./snapshot";
+import { atomicDirectory, hashJson, listWorkspaceProjects, loadDevelopmentCharter, loadWorkspace, sha256, writeJson, type MissingCurrentArtifactError } from "@mujica/core";
+import { linkDerivedTree, loadCurrentDevelopmentReview, loadCurrentDevelopmentWorkOrder, pruneWorkspaceStudioCache, writeStudioSnapshot } from "./snapshot";
+
+function currentArtifactDiagnostic(error: MissingCurrentArtifactError) {
+  return {
+    code: error.code,
+    kind: error.kind,
+    id: error.artifactId,
+    state: error.state,
+    message: error.message,
+  };
+}
 
 async function exists(path: string): Promise<boolean> {
   try { await stat(path); return true; }
@@ -55,10 +64,20 @@ export async function buildWorkspaceStudioSnapshot(workspaceDirectory: string) {
   const projects = [];
   for (const project of await listWorkspaceProjects(workspace.rootDir)) {
     const charter = await loadDevelopmentCharter(project.rootDir);
-    const developmentReview = await currentDevelopmentReview(project.rootDir);
-    const developmentWorkOrder = await currentDevelopmentWorkOrder(project.rootDir, developmentReview);
+    const reviewLoad = await loadCurrentDevelopmentReview(project.rootDir);
+    const workOrderLoad = await loadCurrentDevelopmentWorkOrder(project.rootDir, reviewLoad.value);
+    const diagnostics = [reviewLoad.diagnostic, workOrderLoad.diagnostic]
+      .filter((item): item is MissingCurrentArtifactError => item !== null)
+      .map(currentArtifactDiagnostic);
+    const nextActions = [reviewLoad.diagnostic, workOrderLoad.diagnostic]
+      .filter((item): item is MissingCurrentArtifactError => item !== null)
+      .flatMap((item) => item.nextActions);
+    const developmentReview = reviewLoad.value;
+    const developmentWorkOrder = workOrderLoad.value;
     const visualStudio = await existingVisualStudio(project.rootDir);
-    const generatedStudio = !visualStudio && await hasCompletedRun(project.rootDir) ? await writeStudioSnapshot(project.rootDir) : null;
+    const generatedStudio = diagnostics.length === 0 && !visualStudio && await hasCompletedRun(project.rootDir)
+      ? await writeStudioSnapshot(project.rootDir)
+      : null;
     const studio = visualStudio ?? (generatedStudio ? { id: generatedStudio.id, path: generatedStudio.path } : null);
     projects.push({
       id: project.manifest.id,
@@ -83,6 +102,8 @@ export async function buildWorkspaceStudioSnapshot(workspaceDirectory: string) {
         blockers: developmentWorkOrder.workOrder.blockers.length,
         lanes: developmentWorkOrder.workOrder.lanes.length,
       } : null,
+      diagnostics,
+      nextActions,
       studio: studio ? { id: studio.id, sourcePath: studio.path, relativeIndex: `projects/${project.manifest.id}/index.html?v=${studio.id}` } : null,
     });
   }
@@ -125,9 +146,11 @@ function workspaceHtml(snapshot: Awaited<ReturnType<typeof buildWorkspaceStudioS
 <script>
 const S=${data},q=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const shell=v=>"'" + String(v).replaceAll("'","'\\\\''") + "'";
-function projectCard(project){const stages=project.capabilityStages.map(stage=>'<span class="tag '+esc(stage.status)+'">'+esc(stage.id)+' · '+esc(stage.status)+'</span>').join(''),review=project.developmentReview?'<span class="tag '+(project.developmentReview.status==='NORTH_STAR_SATISFIED'?'active':'')+'">'+esc(project.developmentReview.status)+' · '+esc(project.developmentReview.passedStages)+'/'+esc(project.developmentReview.totalStages)+' stages</span>':'<span class="tag">NO REVIEW</span>',work=project.developmentWorkOrder?'<span class="tag">'+esc(project.developmentWorkOrder.status)+' · '+esc(project.developmentWorkOrder.blockers)+' blockers / '+esc(project.developmentWorkOrder.lanes)+' lanes</span>':'<span class="tag">NO WORK ORDER</span>';return '<button class="card" data-project="'+esc(project.id)+'"><h3>'+(project.isDefault?'★ ':'')+esc(project.name)+'</h3><p>'+esc(project.proposition)+'</p><div class="tags"><span class="tag">'+esc(project.morphology.class)+' · '+esc(project.morphology.limbCount)+' limbs</span>'+review+work+stages+'</div></button>'}
+function reviewTag(project){if(project.developmentReview)return '<span class="tag '+(project.developmentReview.status==='NORTH_STAR_SATISFIED'?'active':'')+'">'+esc(project.developmentReview.status)+' · '+esc(project.developmentReview.passedStages)+'/'+esc(project.developmentReview.totalStages)+' stages</span>';const diag=(project.diagnostics||[]).find(item=>item.kind==='development-review');if(diag)return '<span class="tag active">'+esc(diag.state==='recoverable'?'REVIEW RECOVERABLE':'REVIEW MISSING')+'</span>';return '<span class="tag">NO REVIEW</span>'}
+function workTag(project){if(project.developmentWorkOrder)return '<span class="tag">'+esc(project.developmentWorkOrder.status)+' · '+esc(project.developmentWorkOrder.blockers)+' blockers / '+esc(project.developmentWorkOrder.lanes)+' lanes</span>';const diag=(project.diagnostics||[]).find(item=>item.kind==='development-work-order');if(diag)return '<span class="tag active">'+esc(diag.state==='recoverable'?'WORK ORDER RECOVERABLE':'WORK ORDER MISSING')+'</span>';return '<span class="tag">NO WORK ORDER</span>'}
+function projectCard(project){const stages=project.capabilityStages.map(stage=>'<span class="tag '+esc(stage.status)+'">'+esc(stage.id)+' · '+esc(stage.status)+'</span>').join('');return '<button class="card" data-project="'+esc(project.id)+'"><h3>'+(project.isDefault?'★ ':'')+esc(project.name)+'</h3><p>'+esc(project.proposition)+'</p><div class="tags"><span class="tag">'+esc(project.morphology.class)+' · '+esc(project.morphology.limbCount)+' limbs</span>'+reviewTag(project)+workTag(project)+stages+'</div></button>'}
 q('#projects').innerHTML=S.projects.map(projectCard).join('')||'<p class="muted">No projects yet.</p>';
-function openProject(id){const project=S.projects.find(item=>item.id===id);document.querySelectorAll('[data-project]').forEach(node=>node.classList.toggle('active',node.dataset.project===id));if(project.studio){q('#viewer').innerHTML='<iframe title="'+esc(project.name)+' Studio" src="'+esc(project.studio.relativeIndex)+'"></iframe>'}else{const d=project.defaults,argv=['simulate',S.workspaceRoot,'--project',project.id,'--assembly',d.assembly,'--controller',d.controller,'--task',d.task,'--scenario',d.scenario],command='mujica '+argv.map(shell).join(' ');q('#viewer').innerHTML='<div class="empty"><h2>'+esc(project.name)+'</h2><p>'+esc(project.proposition)+'</p><p class="muted">No completed Simulation Run exists yet.</p><div class="command">'+esc(command)+'</div></div>'}}
+function openProject(id){const project=S.projects.find(item=>item.id===id);document.querySelectorAll('[data-project]').forEach(node=>node.classList.toggle('active',node.dataset.project===id));if(project.studio){q('#viewer').innerHTML='<iframe title="'+esc(project.name)+' Studio" src="'+esc(project.studio.relativeIndex)+'"></iframe>'}else if((project.diagnostics||[]).length){const action=(project.nextActions||[])[0],command=action?'mujica '+action.argv.map(shell).join(' '):project.diagnostics[0].message;q('#viewer').innerHTML='<div class="empty"><h2>'+esc(project.name)+'</h2><p>'+esc(project.diagnostics.map(item=>item.message).join(' '))+'</p><p class="muted">Hydrate the locked portable closure before treating this project as missing a Review.</p><div class="command">'+esc(command)+'</div></div>'}else{const d=project.defaults,argv=['simulate',S.workspaceRoot,'--project',project.id,'--assembly',d.assembly,'--controller',d.controller,'--task',d.task,'--scenario',d.scenario],command='mujica '+argv.map(shell).join(' ');q('#viewer').innerHTML='<div class="empty"><h2>'+esc(project.name)+'</h2><p>'+esc(project.proposition)+'</p><p class="muted">No completed Simulation Run exists yet.</p><div class="command">'+esc(command)+'</div></div>'}}
 document.querySelectorAll('[data-project]').forEach(node=>node.onclick=()=>openProject(node.dataset.project));
 q('#template').innerHTML=S.templates.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.name)+'</option>').join('');
 function createCommand(){const id=q('#project-id').value.trim(),name=q('#project-name').value.trim(),template=q('#template').value,valid=/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)&&name.length>0;const argv=['project','create',S.workspaceRoot,'--id',id,'--name',name,'--template',template],command='mujica '+argv.map(shell).join(' ');q('#create-command').textContent=valid?command:'Use a lowercase kebab-case ID and non-empty name.';q('#copy-create').disabled=!valid;return valid?command:null}
