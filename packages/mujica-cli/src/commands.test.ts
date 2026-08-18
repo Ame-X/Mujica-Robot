@@ -357,6 +357,52 @@ describe("agent CLI contract", () => {
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "project.list")).toBe(true);
   });
 
+  test("subcommand --help prints command usage instead of treating help as unknown", () => {
+    for (const args of [["studio", "--help"], ["studio", "-h"], ["simulate", "--help"], ["simulate", "-h"]] as const) {
+      const result = invoke([...args]);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain(`mujica ${args[0]}`);
+      expect(result.stdout).not.toContain("Unknown option");
+      expect(result.stderr).not.toContain("Unknown option");
+      expect(result.stdout).not.toContain("mujica project list");
+      if (args[0] === "studio") expect(result.stdout).not.toContain("mujica simulate");
+      else expect(result.stdout).not.toContain("mujica studio");
+    }
+  });
+
+  test("help <command> prints that command instead of the global list", () => {
+    const studio = invoke(["help", "studio"]);
+    expect(studio.code).toBe(0);
+    expect(studio.stdout).toContain("mujica studio");
+    expect(studio.stdout).not.toContain("mujica project list");
+    expect(studio.stdout).not.toContain("mujica simulate");
+
+    const projectList = invoke(["help", "project", "list"]);
+    expect(projectList.code).toBe(0);
+    expect(projectList.stdout).toContain("mujica project list");
+    expect(projectList.stdout).not.toContain("mujica project inspect");
+    expect(projectList.stdout).not.toContain("mujica studio");
+  });
+
+  test("subcommand help --json returns matching capabilities", () => {
+    const result = invoke(["studio", "--help", "--json"]);
+    expect(result.code).toBe(0);
+    const envelope = JSON.parse(result.stdout);
+    expect(envelope.ok).toBe(true);
+    expect(envelope.command).toBe("help");
+    expect(envelope.context.scope).toBe("studio");
+    expect(envelope.data.commands.some((item: { id: string }) => item.id === "studio")).toBe(true);
+    expect(envelope.data.commands.every((item: { id: string }) => item.id === "studio" || item.id.startsWith("studio."))).toBe(true);
+    expect(envelope.data.commands.some((item: { id: string }) => item.id === "simulate")).toBe(false);
+  });
+
+  test("unknown option still fails after help is recognized", () => {
+    const result = invoke(["studio", "--not-a-real-flag"]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("Unknown option '--not-a-real-flag'");
+    expect(result.stdout).toBe("");
+  });
+
   test("Studio cache GC has a non-mutating compact dry-run", () => {
     const result = invoke(["studio", "gc", "examples/quadruped", "--keep", "10000", "--dry-run", "--json"]);
     expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: "" });

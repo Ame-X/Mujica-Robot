@@ -296,12 +296,77 @@ function printHuman(command: string, data: any): void {
   else process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
 }
 
-export async function run(argv = process.argv.slice(2)): Promise<void> {
-  const args = [...argv]; const command = args.shift();
-  if (!command || command === "help" || command === "--help" || command === "-h") {
-    if (args.includes("--json")) process.stdout.write(`${JSON.stringify({ schemaVersion: 1, ok: true, command: "help", context: { scope: "global" }, data: { commands: CAPABILITIES, exitCodes: { success: 0, failure: 1, usage: 2 } }, diagnostics: [], artifacts: [], nextActions: [] })}\n`);
-    else process.stdout.write(HELP);
+function isHelpToken(token: string | undefined): boolean {
+  return token === "help" || token === "--help" || token === "-h";
+}
+
+function capabilitiesFor(path: string[]): typeof CAPABILITIES[number][] {
+  if (path.length === 0) return [...CAPABILITIES];
+  const prefix = path.join(".");
+  return CAPABILITIES.filter((item) => item.id === prefix || item.id.startsWith(`${prefix}.`));
+}
+
+function resolveKnownCommandPath(tokens: string[]): string[] | null {
+  if (tokens.length === 0) return [];
+  const matches = (parts: string[]): boolean => capabilitiesFor(parts).length > 0;
+  if (!matches([tokens[0]!])) return null;
+  const path = [tokens[0]!];
+  for (const token of tokens.slice(1)) {
+    if (!matches([...path, token])) break;
+    path.push(token);
+  }
+  return path;
+}
+
+function helpCommandTokens(command: string | undefined, args: string[]): string[] {
+  const rest = args.filter((token) => !token.startsWith("-"));
+  return isHelpToken(command) || !command ? rest : [command, ...rest];
+}
+
+function usageLinesFor(path: string[]): string[] {
+  if (path.length === 0) return [];
+  const prefix = `  mujica ${path.join(" ")}`;
+  const fromHelp = HELP.split("\n").filter((line) => {
+    if (!line.startsWith(prefix)) return false;
+    const rest = line.slice(prefix.length);
+    return rest === "" || /^[\s|<([]/.test(rest);
+  });
+  if (fromHelp.length > 0) return fromHelp;
+  return capabilitiesFor(path).map((item) => `  ${item.usage}`);
+}
+
+function writeHelp(path: string[], wantsJson: boolean): void {
+  const commands = capabilitiesFor(path);
+  if (wantsJson) {
+    process.stdout.write(`${JSON.stringify({
+      schemaVersion: 1,
+      ok: true,
+      command: "help",
+      context: { scope: path.length === 0 ? "global" : path.join(" ") },
+      data: { commands, exitCodes: { success: 0, failure: 1, usage: 2 } },
+      diagnostics: [],
+      artifacts: [],
+      nextActions: [],
+    })}\n`);
     return;
+  }
+  if (path.length === 0) {
+    process.stdout.write(HELP);
+    return;
+  }
+  process.stdout.write(`mujica — AI-native robot development harness\n\nUSAGE\n${usageLinesFor(path).join("\n")}\n`);
+}
+
+export async function run(argv = process.argv.slice(2)): Promise<void> {
+  const args = [...argv]; let command = args.shift();
+  if (!command || isHelpToken(command) || args.includes("--help") || args.includes("-h")) {
+    const tokens = helpCommandTokens(command, args);
+    const path = resolveKnownCommandPath(tokens);
+    if (tokens.length === 0 || path) {
+      writeHelp(path ?? [], argv.includes("--json"));
+      return;
+    }
+    if (!command || isHelpToken(command)) command = tokens[0];
   }
   let commandId = command; const wantsJson = args.includes("--json");
   try {
