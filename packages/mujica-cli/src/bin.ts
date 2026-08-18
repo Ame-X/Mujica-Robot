@@ -5,7 +5,7 @@ import { failure } from "./contract";
 import { hardwareCaptureCommand, hardwareCaptureInspectCommand, hardwareCapturePlanInspectCommand, hardwareCapturePlanListCommand, hardwareExportCommand, hardwareVerifyCommand } from "./hardware";
 import {
   assemblyCompareCommand, assemblyCompileCommand, assemblyInspectCommand, benchmarkLockCommand, calibrateCommand, calibrationInspectCommand, calibrationListCommand, calibrationPromoteCommand, candidateCommand, componentInspectCommand, componentListCommand, controllerInspectCommand, controllerListCommand, designAnalyzeCommand, designExperimentSeriesCommand, designProbeCommand, designRenderCommand, designStudyCommand, diagnoseCommand, domainInspectCommand, domainListCommand, driverInspectCommand, driverListCommand, evaluateCommand, inspectCommand,
-  policiesCommand, policyInspectCommand, policyRequalifyCommand, policyRevisionInspectCommand, policyRevisionsCommand, researchCommand, revisionInspectCommand, revisionsCommand, simulateCommand, studioCaptureCommand, studioCommand, studioGcCommand, studioLiveCommand, studioStorageCommand, trainCommand, trainingResearchCommand, validateCommand,
+  policiesCommand, policyInspectCommand, policyRequalifyCommand, policyRevisionInspectCommand, policyRevisionsCommand, researchCommand, revisionInspectCommand, revisionsCommand, formatSimulateHuman, simulateCommand, studioCaptureCommand, studioCommand, studioGcCommand, studioLiveCommand, studioStorageCommand, trainCommand, trainingResearchCommand, validateCommand,
 } from "./commands";
 import { researchBriefCommand, researchBriefInspectCommand, researchLabInspectCommand, researchLabListCommand, researchLabRunCommand, researchLabStatusCommand, researchReviewInspectCommand, researchTimelineStudioCommand } from "./research-lab";
 import { evidenceInspectCommand, observationInspectCommand, observationListCommand, observationRecordCommand } from "./evidence";
@@ -165,7 +165,7 @@ const CAPABILITIES = [
 
 function required(value: string | undefined, option: string): string { if (!value) throw new Error(`Missing required --${option}`); return value; }
 function one(positionals: string[], usage: string): string { if (positionals.length !== 1 || !positionals[0]) throw new Error(`Usage: ${usage}`); return positionals[0]; }
-function printHuman(command: string, data: any): void {
+function printHuman(command: string, data: any, projectRootDir?: string): void {
   if (command === "project.list") process.stdout.write(`${data.projects.map((project: any) => `${project.isDefault ? "*" : " "}\t${project.id}\t${project.morphology.class}/${project.morphology.limbCount}\t${project.name}`).join("\n")}\n`);
   else if (command === "project.inspect") process.stdout.write(`project=${data.project.id}\nproposition=${data.charter.proposition}\nmorphology=${data.charter.morphology.class}/${data.charter.morphology.limbCount}\nstages=${data.charter.capabilityStages.map((stage: any) => `${stage.id}:${stage.status}`).join(",")}\n`);
   else if (command === "project.create") process.stdout.write(`project=${data.project.id}\ntemplate=${data.template}\npath=${data.path}\nnext=mujica benchmark lock ${JSON.stringify(data.path)} --benchmark ${data.project.defaults.benchmark}\n`);
@@ -222,7 +222,7 @@ function printHuman(command: string, data: any): void {
     + `open=${data.htmlPath}\n`
     + `artifact=${data.path}\n`,
   );
-  else if (command === "simulate") process.stdout.write(`run=${data.runId}\nscore=${data.score.total}\nsurvival=${data.metrics.survivalRate}\nartifact=${data.artifactPath}\n`);
+  else if (command === "simulate") process.stdout.write(formatSimulateHuman(data, projectRootDir));
   else if (command === "studio.live") process.stdout.write(`live_session=${data.sessionId}\nopen=${data.openPath}\nsubject=${data.subject.assembly}/${data.subject.controller}/${data.subject.task}/${data.subject.scenario}\n`);
   else if (command === "studio.storage") {
     if (data.kind === "mujica-run-compaction-result") process.stdout.write(
@@ -636,7 +636,7 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
         const { values, positionals } = parseArgs({ args, options: { research: { type: "string" }, iterations: { type: "string", default: "1" }, "agent-command": { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica research <project>"), values.project); envelope = await researchCommand(project, required(values.research, "research"), Number(values.iterations), values["agent-command"]);
       }
     } else throw new Error(`Unknown command '${command}'\n\n${HELP}`);
-    if (wantsJson) process.stdout.write(`${JSON.stringify(envelope)}\n`); else printHuman(commandId, envelope.data);
+    if (wantsJson) process.stdout.write(`${JSON.stringify(envelope)}\n`); else printHuman(commandId, envelope.data, envelope.context?.project?.rootDir);
   } catch (error) {
     const envelope = failure(commandId, error); if (wantsJson) process.stderr.write(`${JSON.stringify(envelope)}\n`); else process.stderr.write(`mujica: ${envelope.error.message}\n`); process.exitCode = error instanceof TypeError || (error instanceof Error && error.message.startsWith("Usage:")) ? 2 : 1;
   }

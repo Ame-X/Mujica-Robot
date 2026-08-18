@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { hashDirectory, hashJson, loadController, loadObjective, loadResearch, loadResearchLab, loadTraining, loadTrainingResearch, sha256, validateProjectDefinitions } from "@mujica/core";
-import { assertDomainProfilePlantCompatible, builtinResearchProposal, candidateSelection, controllerIdentity, designExperimentSeriesCommand, diagnoseDynamicProbeTrajectory, diagnosticGates, evaluateCommand, evaluateDesignStudyPose, researchCoordinateValueKey, researchDecision, researchGateReasons, routeDynamicProbeDevelopment, upperViolationSeverity, validateResearchProposal, validateTrainingProposal } from "./commands";
+import { assertDomainProfilePlantCompatible, builtinResearchProposal, candidateSelection, controllerIdentity, designExperimentSeriesCommand, diagnoseDynamicProbeTrajectory, diagnosticGates, evaluateCommand, evaluateDesignStudyPose, formatSimulateHuman, researchCoordinateValueKey, researchDecision, researchGateReasons, routeDynamicProbeDevelopment, simulateHistoricalStudioAction, upperViolationSeverity, validateResearchProposal, validateTrainingProposal } from "./commands";
 import { assertControllerResearchExecutionChanges, assertDevelopmentPromotionEvidence, assertResearchLabEditableChanges, enforceResearchScreeningPolicy, loadResearchLabHistory, policyBehaviorEvaluation, policyReferenceGateReasons, researchLabProposalContract, researchPathIsEditable, researchReviewEvaluationCases, revisionPackageSourceClosure, runRejectOnlyScreeningSequence, selectResearchReviewCase, shouldStopResearchAfterCrash, simulationRunArtifactHash, trainingRunStableResultIdentity } from "./research-lab";
 import { assertCaptureDecisionDeadline, assertCaptureModeAllowed, validateCaptureAuthorization } from "./hardware";
 import {
@@ -2207,10 +2207,41 @@ describe("agent CLI contract", () => {
     expect(result.code).toBe(1); expect(envelope.error.message).toContain("requires Observation 'actuator-delay-steps'"); expect(envelope.error.message).not.toContain("Python Runtime"); expect(envelope.error.message).not.toContain("KeyError");
   });
 
+  test("human simulate output is not a locked Benchmark verdict", () => {
+    const projectRoot = resolve(root, "examples/hexapod");
+    const data = {
+      runId: "run-e787b780d97b7d21",
+      score: { total: 14.613241302435434 },
+      metrics: { survivalRate: 1 },
+      artifactPath: join(projectRoot, "runs", "run-e787b780d97b7d21"),
+    };
+    const printed = formatSimulateHuman(data, projectRoot);
+    expect(printed).toContain(`run=${data.runId}`);
+    expect(printed).toContain(`score=${data.score.total}`);
+    expect(printed).toContain(`survival=${data.metrics.survivalRate}`);
+    expect(printed).toContain(`artifact=${data.artifactPath}`);
+    expect(printed).toMatch(/note=.*not a locked Benchmark/i);
+    expect(printed).toMatch(/note=.*not promotion/i);
+    expect(printed).toContain(`next=mujica studio ${JSON.stringify(projectRoot)} --run ${data.runId}`);
+    expect(printed).not.toContain("--live");
+    expect(formatSimulateHuman(data)).not.toContain("next=");
+    expect(simulateHistoricalStudioAction(projectRoot, data.runId)).toEqual({
+      id: "open-historical-studio",
+      description: "Inspect this immutable Run in read-only historical Studio",
+      argv: ["studio", projectRoot, "--run", data.runId],
+      effect: "read-only",
+    });
+  });
+
   test("Studio is a read-only synchronized projection of completed quadruped Runs", async () => {
     const simulated = invoke(["simulate", "examples/quadruped", "--assembly", "force-sensing-3dof", "--controller", "spatial-forward-gait", "--task", "forward-walk", "--scenario", "nominal", "--objective", "forward-locomotion", "--seed", "709913", "--json"]);
     expect(simulated.code).toBe(0);
-    const run = JSON.parse(simulated.stdout).data;
+    const simulatedEnvelope = JSON.parse(simulated.stdout);
+    const run = simulatedEnvelope.data;
+    expect(simulatedEnvelope.nextActions).toEqual([
+      simulateHistoricalStudioAction(resolve(root, "examples/quadruped"), run.runId),
+    ]);
+    expect(simulatedEnvelope.nextActions[0]?.argv).not.toContain("--live");
     try {
       const manifest = JSON.parse(await readFile(resolve(run.artifactPath, "manifest.json"), "utf8"));
       const initialState = JSON.parse(await readFile(resolve(run.artifactPath, "inputs/initial-state.json"), "utf8"));
