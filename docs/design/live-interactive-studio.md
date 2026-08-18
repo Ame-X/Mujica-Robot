@@ -127,7 +127,10 @@ Judge.
 ## Historical compatibility and migration
 
 Existing completed Runs continue through the Historical Evidence routes. Live
-mode never reinterprets them. The separate legacy compactor preserves the
+mode never reinterprets them. A live shell does not package Overview, Designs,
+Runs, Compare, or Evidence data; those URLs fail closed with a link to `#/live`
+instead of spinning on an empty fetch. The 404 home is the live session, not
+the historical charter. The separate legacy compactor preserves the
 original manifest bytes, Run id, and result hash while adding a hash-bound
 `compaction.json` and compact replay before removing the full trajectory.
 
