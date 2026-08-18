@@ -711,10 +711,21 @@ describe("read-only Studio snapshot", () => {
         renderMode: "webgl-scene-v1",
         sceneScript: "replay/scene.js",
       });
+      expect(result.snapshot.selectedReplay).not.toHaveProperty("frameBase");
       expect(await readFile(join(result.path, "replay", "scene.js"))).toEqual(sceneBytes);
       expect((await stat(join(result.path, "replay", "scene.js"))).ino)
         .toBe((await stat(join(temporary, "scene.js"))).ino);
       expect((await readdir(join(result.path, "replay"))).sort()).toEqual(["manifest.json", "scene.js"]);
+      const html = await readFile(join(result.path, "legacy.html"), "utf8");
+      const liveHtml = html.replace(/if\(false\)\{[\s\S]*?render\(0\);\}/, "");
+      expect(html).not.toContain("undefined/");
+      expect(html).not.toContain("if(side.replay){image.hidden=false");
+      expect(liveHtml).toContain("if(frames){image.hidden=false;missing.hidden=true;image.src=side.replay.frameBase");
+      expect(liveHtml).toContain("packagedReplay=replay=>typeof replay?.frameBase==='string'&&replay.frameBase.length>0");
+      expect(liveHtml).toContain("['Rendered frames',renderedFrameCount(A.replay)+renderedFrameCount(B.replay)]");
+      expect(liveHtml).not.toMatch(/image\.src=side\.replay\.frameBase[^;]*undefined/);
+      expect(liveHtml).toContain("No authoritative visual replay.");
+      expect(liveHtml).toContain("no packaged PNG frames");
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }
