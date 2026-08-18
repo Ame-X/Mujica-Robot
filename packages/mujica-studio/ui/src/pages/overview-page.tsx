@@ -16,6 +16,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useRouteData } from "@/data";
+import { studioHomePath } from "@/lib/studio-routes";
+import { HistoricalUnavailablePage } from "@/pages/historical-unavailable-page";
 import type { ProjectRouteData, StudioRouteManifest } from "@/types";
 
 function Stat({
@@ -44,9 +46,9 @@ function Stat({
 
 export function OverviewPage({ manifest }: { manifest: StudioRouteManifest }): React.JSX.Element {
   const { data, error, loading } = useRouteData<ProjectRouteData>(manifest.paths.project);
-  if (loading || !data && !error) return <RouteLoading label="Loading project charter" />;
+  if (loading) return <RouteLoading label="Loading project charter" />;
   if (error) return <RouteError error={error} />;
-  if (!data) return <RouteLoading />;
+  if (!data) return <HistoricalUnavailablePage home={studioHomePath(manifest)} surface="project charter" />;
 
   const activeStages = data.charter.capabilityStages.filter((stage) => stage.status === "active");
   const designSeries = data.currentDesignSeries?.result;

@@ -187,6 +187,8 @@ class LiveRuntimeSession:
             "controlHz": float(self.request["task"]["controlHz"]),
             "displayHz": self.display_hz,
             "diagnosticTrace": self.diagnostic_trace_enabled,
+            "horizonSeconds": float(self.environment.episode_end_seconds),
+            "horizonSteps": int(self.environment.max_steps),
             "geoms": geoms,
         })
 

@@ -60,6 +60,8 @@ export type LiveModelDescription = {
   controlHz: number;
   displayHz: number;
   diagnosticTrace: boolean;
+  horizonSeconds?: number;
+  horizonSteps?: number;
   geoms: Array<{
     id: number;
     name: string;
