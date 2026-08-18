@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
-import { resolveProjectDirectory, WORKSPACE_MANIFEST } from "@mujica/core";
+import { loadProject, resolveProjectDirectory, WORKSPACE_MANIFEST } from "@mujica/core";
 import { failure } from "./contract";
 import { hardwareCaptureCommand, hardwareCaptureInspectCommand, hardwareCapturePlanInspectCommand, hardwareCapturePlanListCommand, hardwareExportCommand, hardwareVerifyCommand } from "./hardware";
 import {
@@ -47,7 +47,7 @@ USAGE
   mujica design study <project> --study ID [--json]
   mujica design probe <project> --study ID --candidate ID [--json]
   mujica design series <project> --series ID [--json]
-  mujica simulate <project> --assembly ID --controller ID --task ID --scenario ID [--seed N] [--checkpoint-steps N] [--full-trajectory]
+  mujica simulate <project> [--assembly ID] [--controller ID] [--task ID] [--scenario ID] [--seed N] [--checkpoint-steps N] [--full-trajectory]
   mujica studio <project> [--run ID] [--compare-run ID] [--json]
   mujica studio <project> --live [--assembly ID] [--controller ID] [--task ID] [--scenario ID] [--objective ID] [--seed N] [--port N] [--diagnostic-trace] [--json]
   mujica studio <project> --research-lab ID [--session ID [--experiment ID]] [--json]
@@ -77,8 +77,8 @@ USAGE
   mujica policy-revisions <project> [--json]
   mujica policy-revision inspect <project> --revision ID [--json]
   mujica benchmark lock <project> --benchmark ID [--json]
-  mujica evaluate <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]
-  mujica diagnose <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]
+  mujica evaluate <project> [--assembly ID] [--controller ID] [--benchmark ID] [--checkpoint-steps N] [--json]
+  mujica diagnose <project> [--assembly ID] [--controller ID] [--benchmark ID] [--checkpoint-steps N] [--json]
   mujica candidate <project> --candidate ID [--apply] [--json]
   mujica research list <project> [--json]
   mujica research inspect|status <project> --lab ID [--json]
@@ -122,7 +122,7 @@ const CAPABILITIES = [
   { id: "design.study", usage: "mujica design study <project> --study ID [--json]", effect: "creates-artifact" },
   { id: "design.probe", usage: "mujica design probe <project> --study ID --candidate ID [--json]", effect: "creates-artifact" },
   { id: "design.series", usage: "mujica design series <project> --series ID [--json]", effect: "creates-artifact" },
-  { id: "simulate", usage: "mujica simulate <project> --assembly ID --controller ID --task ID --scenario ID [--seed N] [--checkpoint-steps N] [--full-trajectory] [--json]", effect: "creates-artifact" },
+  { id: "simulate", usage: "mujica simulate <project> [--assembly ID] [--controller ID] [--task ID] [--scenario ID] [--seed N] [--checkpoint-steps N] [--full-trajectory] [--json]", effect: "creates-artifact" },
   { id: "studio", usage: "mujica studio <project> ([--run ID] [--compare-run ID] | --live [--assembly ID] [--controller ID] [--task ID] [--scenario ID] | --research-lab ID [--session ID [--experiment ID]] | --capture ID --episode ID | --twin-audit ID | --authority-counterfactual ID [--case ID]) [--json]", effect: "creates-artifact" },
   { id: "studio.live", usage: "mujica studio <project> --live [--assembly ID] [--controller ID] [--task ID] [--scenario ID] [--objective ID] [--seed N] [--port N] [--diagnostic-trace] [--json]", effect: "runs-local-service" },
   { id: "studio.storage", usage: "mujica studio storage <project> ([--run ID] | --all) [--apply] [--json]", effect: "mode-dependent" },
@@ -148,8 +148,8 @@ const CAPABILITIES = [
   { id: "policy-revisions", usage: "mujica policy-revisions <project> [--json]", effect: "read-only" },
   { id: "policy-revision.inspect", usage: "mujica policy-revision inspect <project> --revision ID [--json]", effect: "read-only" },
   { id: "benchmark.lock", usage: "mujica benchmark lock <project> --benchmark ID [--json]", effect: "mutates-project" },
-  { id: "evaluate", usage: "mujica evaluate <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]", effect: "creates-artifact" },
-  { id: "diagnose", usage: "mujica diagnose <project> --assembly ID --controller ID --benchmark ID [--checkpoint-steps N] [--json]", effect: "read-only" },
+  { id: "evaluate", usage: "mujica evaluate <project> [--assembly ID] [--controller ID] [--benchmark ID] [--checkpoint-steps N] [--json]", effect: "creates-artifact" },
+  { id: "diagnose", usage: "mujica diagnose <project> [--assembly ID] [--controller ID] [--benchmark ID] [--checkpoint-steps N] [--json]", effect: "read-only" },
   { id: "candidate", usage: "mujica candidate <project> --candidate ID [--apply] [--json]", effect: "mode-dependent" },
   { id: "research.list", usage: "mujica research list <project> [--json]", effect: "read-only" },
   { id: "research.inspect", usage: "mujica research inspect <project> --lab ID [--json]", effect: "read-only" },
@@ -164,6 +164,58 @@ const CAPABILITIES = [
 ] as const;
 
 function required(value: string | undefined, option: string): string { if (!value) throw new Error(`Missing required --${option}`); return value; }
+
+type ProjectDefaultName = "assembly" | "controller" | "task" | "scenario" | "objective" | "benchmark";
+
+function presentOption(value: string | undefined): string | undefined {
+  return value && value.trim() !== "" ? value : undefined;
+}
+
+function looseProjectDefaults(raw: unknown): Partial<Record<ProjectDefaultName, string>> {
+  const defaults = raw && typeof raw === "object" && "defaults" in raw
+    ? (raw as { defaults?: unknown }).defaults
+    : undefined;
+  if (!defaults || typeof defaults !== "object") return {};
+  const record = defaults as Record<string, unknown>;
+  const resolved: Partial<Record<ProjectDefaultName, string>> = {};
+  for (const name of ["assembly", "controller", "task", "scenario", "objective", "benchmark"] as const) {
+    const value = record[name];
+    const present = typeof value === "string" ? presentOption(value) : undefined;
+    if (present) resolved[name] = present;
+  }
+  return resolved;
+}
+
+async function projectCommandDefaults(projectDir: string): Promise<Partial<Record<ProjectDefaultName, string>>> {
+  try {
+    return (await loadProject(projectDir)).manifest.defaults;
+  } catch (error) {
+    try {
+      return looseProjectDefaults(JSON.parse(await Bun.file(`${projectDir}/mujica.json`).text()));
+    } catch {
+      throw error;
+    }
+  }
+}
+
+function requiredFromProjectDefaults<K extends string>(
+  values: Partial<Record<K, string | undefined>>,
+  defaults: Partial<Record<K, string | undefined>>,
+  options: readonly K[],
+): Record<K, string> {
+  const resolved = {} as Record<K, string>;
+  const missing: K[] = [];
+  for (const option of options) {
+    const value = presentOption(values[option]) ?? presentOption(defaults[option]);
+    if (value) resolved[option] = value;
+    else missing.push(option);
+  }
+  if (missing.length > 0) {
+    throw new Error(`Missing required ${missing.map((option) => `--${option}`).join(", ")}`);
+  }
+  return resolved;
+}
+
 function one(positionals: string[], usage: string): string { if (positionals.length !== 1 || !positionals[0]) throw new Error(`Usage: ${usage}`); return positionals[0]; }
 function printHuman(command: string, data: any): void {
   if (command === "project.list") process.stdout.write(`${data.projects.map((project: any) => `${project.isDefault ? "*" : " "}\t${project.id}\t${project.morphology.class}/${project.morphology.limbCount}\t${project.name}`).join("\n")}\n`);
@@ -483,7 +535,8 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
       else throw new Error("Usage: mujica design render|analyze|study|probe|series <project> (--assembly ID [--samples N] | --study ID [--candidate ID] | --series ID) [--json]");
     } else if (command === "simulate") {
       const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, task: { type: "string" }, scenario: { type: "string" }, objective: { type: "string" }, seed: { type: "string", default: "42" }, "checkpoint-steps": { type: "string" }, "full-trajectory": { type: "boolean", default: false }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica simulate <project>"), values.project);
-      envelope = await simulateCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), task: required(values.task, "task"), scenario: required(values.scenario, "scenario"), ...(values.objective ? { objective: values.objective } : {}), seed: Number(values.seed), ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }), fullTrajectory: values["full-trajectory"] });
+      const selected = requiredFromProjectDefaults(values, await projectCommandDefaults(project), ["assembly", "controller", "task", "scenario"]);
+      envelope = await simulateCommand(project, { assembly: selected.assembly, controller: selected.controller, task: selected.task, scenario: selected.scenario, ...(values.objective ? { objective: values.objective } : {}), seed: Number(values.seed), ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }), fullTrajectory: values["full-trajectory"] });
     } else if (command === "hardware") {
       const action = args.shift(); commandId = `hardware.${action}`; const { values, positionals } = parseArgs({ args, options: { target: { type: "string" }, bundle: { type: "string" }, evidence: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, `mujica hardware ${action} <project>`), values.project);
       if (action === "export") envelope = await hardwareExportCommand(project, required(values.target, "target")); else if (action === "verify") envelope = await hardwareVerifyCommand(project, required(values.bundle, "bundle"), required(values.evidence, "evidence")); else throw new Error("Usage: mujica hardware export|verify ...");
@@ -606,9 +659,13 @@ export async function run(argv = process.argv.slice(2)): Promise<void> {
     } else if (command === "benchmark") {
       const action = args.shift(); commandId = `benchmark.${action}`; if (action !== "lock") throw new Error("Usage: mujica benchmark lock ..."); const { values, positionals } = parseArgs({ args, options: { benchmark: { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica benchmark lock <project>"), values.project); envelope = await benchmarkLockCommand(project, required(values.benchmark, "benchmark"));
     } else if (command === "evaluate") {
-      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, benchmark: { type: "string" }, "checkpoint-steps": { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica evaluate <project>"), values.project); envelope = await evaluateCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), benchmark: required(values.benchmark, "benchmark"), ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }) });
+      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, benchmark: { type: "string" }, "checkpoint-steps": { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica evaluate <project>"), values.project);
+      const selected = requiredFromProjectDefaults(values, await projectCommandDefaults(project), ["assembly", "controller", "benchmark"]);
+      envelope = await evaluateCommand(project, { assembly: selected.assembly, controller: selected.controller, benchmark: selected.benchmark, ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }) });
     } else if (command === "diagnose") {
-      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, benchmark: { type: "string" }, "checkpoint-steps": { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica diagnose <project>"), values.project); envelope = await diagnoseCommand(project, { assembly: required(values.assembly, "assembly"), controller: required(values.controller, "controller"), benchmark: required(values.benchmark, "benchmark"), ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }) });
+      const { values, positionals } = parseArgs({ args, options: { assembly: { type: "string" }, controller: { type: "string" }, benchmark: { type: "string" }, "checkpoint-steps": { type: "string" }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica diagnose <project>"), values.project);
+      const selected = requiredFromProjectDefaults(values, await projectCommandDefaults(project), ["assembly", "controller", "benchmark"]);
+      envelope = await diagnoseCommand(project, { assembly: selected.assembly, controller: selected.controller, benchmark: selected.benchmark, ...(values["checkpoint-steps"] === undefined ? {} : { checkpointSteps: Number(values["checkpoint-steps"]) }) });
     } else if (command === "candidate") {
       const { values, positionals } = parseArgs({ args, options: { candidate: { type: "string" }, apply: { type: "boolean", default: false }, json: { type: "boolean", default: false }, project: { type: "string" } }, allowPositionals: true }); const project = await resolveProjectDirectory(one(positionals, "mujica candidate <project>"), values.project); envelope = await candidateCommand(project, required(values.candidate, "candidate"), values.apply);
     } else if (command === "research") {

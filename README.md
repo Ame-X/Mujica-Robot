@@ -88,13 +88,10 @@ bun run mujica design render examples/hexapod \
 Run a short walk:
 
 ```bash
-bun run mujica simulate examples/hexapod \
-  --assembly hexapod \
-  --controller tripod-gait \
-  --task forward-walk \
-  --scenario nominal \
-  --seed 1
+bun run mujica simulate examples/hexapod
 ```
+
+Project `defaults` supply assembly, controller, task, and scenario. Explicit flags still win.
 
 Optionally open the live workbench:
 
