@@ -66,11 +66,21 @@ export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React
           ) : filtered.map((run) => {
             const packagedRun = packaged.get(run.id);
             const command = `mujica studio . --run ${run.id}`;
+            const runHref = `/runs/${encodeURIComponent(run.id)}`;
             return (
               <div key={run.id} className="grid gap-3 px-5 py-4 lg:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(7rem,0.5fr))_auto] lg:items-center">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate font-mono text-xs text-slate-200">{run.id}</span>
+                    {packagedRun ? (
+                      <span className="truncate font-mono text-xs text-slate-200">{run.id}</span>
+                    ) : (
+                      <Link
+                        to={runHref}
+                        className="truncate font-mono text-xs text-slate-200 hover:text-cyan-200 hover:underline underline-offset-2"
+                      >
+                        {run.id}
+                      </Link>
+                    )}
                     {packagedRun ? <Badge variant="success">{packagedRun.role} · playable</Badge> : <Badge variant="secondary">ledger only</Badge>}
                     {run.policyCheckpoint ? (
                       <Badge variant="warning">
@@ -94,7 +104,7 @@ export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React
                 </div>
                 {packagedRun ? (
                   <Button asChild size="sm">
-                    <Link to={`/runs/${encodeURIComponent(run.id)}`}>
+                    <Link to={runHref}>
                       <PlaySquare className="size-3.5" /> Open <ArrowRight className="size-3.5" />
                     </Link>
                   </Button>
