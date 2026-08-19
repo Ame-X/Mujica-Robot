@@ -18,6 +18,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useRouteData } from "@/data";
 import type { ProjectRouteData, StudioRouteManifest } from "@/types";
 
+function promotionRequirementLabel(gate?: string): string {
+  if (!gate || gate === "prior-art-study-required") return "a Prior Art Study";
+  return gate;
+}
+
 function Stat({
   icon: Icon,
   label,
@@ -124,7 +129,7 @@ export function OverviewPage({ manifest }: { manifest: StudioRouteManifest }): R
           <CardDescription>
             {inceptionStudy
               ? `${inceptionStudy.discovery.tracks.length} question-led tracks · ${inceptionStudy.sources.length} repository references · ${inceptionStudy.decision.selectedSources.join(", ")} selected`
-              : `${data.inception.purpose ?? "Harness fixture"} · promotion requires ${data.inception.promotionGate ?? "a Prior Art Study"}`}
+              : `${data.inception.purpose ?? "Harness fixture"} · promotion requires ${promotionRequirementLabel(data.inception.promotionGate)}`}
           </CardDescription>
         </CardHeader>
         {inceptionStudy ? (
