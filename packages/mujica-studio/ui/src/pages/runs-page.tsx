@@ -88,7 +88,12 @@ export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React
                       </Badge>
                     ) : null}
                   </div>
-                  <div className="mt-1 truncate font-mono text-[10px] text-slate-600">{run.resultHash ?? "no result hash"}</div>
+                  <div
+                    className="mt-1 break-all font-mono text-[10px] text-slate-600"
+                    title={run.resultHash ?? undefined}
+                  >
+                    {run.resultHash ?? "no result hash"}
+                  </div>
                 </div>
                 <div className="text-xs">
                   <div className="text-slate-500">Seed</div>
