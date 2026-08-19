@@ -1519,9 +1519,7 @@ export function ReplayWorkbench({ selection }: { selection: StudioReplaySelectio
         </div>
       </div>
 
-      <MotionContractSummary sides={sides} />
-
-      <Card className="border-cyan-300/15 bg-[#0a1119]/95">
+      <Card className="sticky top-[132px] z-30 border-cyan-300/15 bg-[#0a1119]/95 shadow-[0_12px_45px_-18px_rgba(34,211,238,0.35)] lg:top-[76px]">
         <CardContent className="flex flex-col gap-3 p-3 md:flex-row md:items-center">
           <div className="flex items-center gap-2">
             <Button aria-label="Previous frame" size="icon" variant="secondary" onClick={() => seek(clockIndex - 1)}>
@@ -1572,6 +1570,8 @@ export function ReplayWorkbench({ selection }: { selection: StudioReplaySelectio
       <div className={`grid gap-5 ${sides.length === 2 ? "md:grid-cols-2" : ""}`}>
         {sides.map((side) => <RunReplayCard key={side.key} side={side} time={time} />)}
       </div>
+
+      <MotionContractSummary sides={sides} />
 
       <LocomotionEnvelopeEvidence sides={sides} time={time} />
 
