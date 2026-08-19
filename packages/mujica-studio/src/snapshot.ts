@@ -10,6 +10,35 @@ async function exists(path: string): Promise<boolean> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
 }
 
+async function designPreviewForAssembly(
+  projectRoot: string,
+  assemblyId: string,
+  assemblyHash: string,
+): Promise<{ id: string; image: string } | null> {
+  const root = join(projectRoot, ".mujica", "design-previews");
+  if (!(await exists(root))) return null;
+  for (const name of await readdir(root)) {
+    const dir = join(root, name);
+    const manifestPath = join(dir, "manifest.json");
+    if (!(await exists(manifestPath))) continue;
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+      id?: string;
+      assembly?: string;
+      assemblyHash?: string;
+      images?: Array<{ id?: string; file?: string }>;
+    };
+    if (manifest.assembly !== assemblyId || manifest.assemblyHash !== assemblyHash) continue;
+    const image = (manifest.images ?? []).find((item) => item.id === "home-isometric");
+    if (!image?.file) continue;
+    if (!(await exists(join(dir, image.file)))) continue;
+    return {
+      id: String(manifest.id ?? name),
+      image: `./design-previews/${name}/${image.file}`,
+    };
+  }
+  return null;
+}
+
 const studioSnapshotIdPattern = /^studio-[a-f0-9]{16}$/;
 export const DEFAULT_STUDIO_SNAPSHOT_RETENTION = 16;
 export const DEFAULT_WORKSPACE_STUDIO_SNAPSHOT_RETENTION = 8;
@@ -924,9 +953,11 @@ export async function buildStudioSnapshot(projectDirectory: string, options: Stu
   const project = await loadProject(projectDirectory); const assemblies = [];
   for (const id of await listAssemblyIds(project.rootDir)) {
     const assembly = await compileAssembly(project.rootDir, id);
+    const preview = await designPreviewForAssembly(project.rootDir, id, assembly.assemblyHash);
     assemblies.push({
       id, name: assembly.name, hash: assembly.assemblyHash, totalMassKg: assembly.totalMassKg, componentCost: assembly.componentCost,
       components: assembly.components, observationContract: assembly.observationContract, actionContract: assembly.actionContract,
+      preview,
     });
   }
   const components = [];
@@ -1694,6 +1725,12 @@ export async function writeStudioSnapshot(
     if (captureReplay) await linkDerivedTree(captureReplay.path, join(directory, "hardware-replay"));
     if (options.twinAudit) await linkDerivedTree(options.twinAudit.predictionReplay.path, join(directory, "twin-replay"));
     await copyStudioRendererBundle(rendererBundle, directory);
+    for (const assembly of snapshot.assemblies) {
+      const previewId = assembly.preview?.id;
+      if (!previewId) continue;
+      const source = join(project.rootDir, ".mujica", "design-previews", previewId);
+      if (await exists(source)) await linkDerivedTree(source, join(directory, "design-previews", previewId));
+    }
     await mkdir(join(directory, "data", "runs"), { recursive: true });
     for (const file of routes.files) {
       await Bun.write(join(directory, file.path), JSON.stringify(file.data));
