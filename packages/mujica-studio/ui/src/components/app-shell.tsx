@@ -11,7 +11,7 @@ import {
   ScrollText,
   Shapes,
 } from "lucide-react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { StudioRouteManifest } from "@/types";
@@ -25,6 +25,10 @@ const historicalNavigation = [
 ] as const;
 
 export function AppShell({ manifest }: { manifest: StudioRouteManifest }): React.JSX.Element {
+  const { pathname } = useLocation();
+  React.useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
   const navigation = manifest.live
     ? [{ to: "/live", label: "Live", icon: Radio }]
     : historicalNavigation;
