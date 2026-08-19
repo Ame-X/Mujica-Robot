@@ -152,6 +152,19 @@ export function DesignsPage({ manifest }: { manifest: StudioRouteManifest }): Re
                   <CardDescription className="font-mono text-xs">{assembly.id}</CardDescription>
                 </CardHeader>
                 <CardContent className="grid grid-cols-2 gap-2">
+                  {assembly.preview?.image ? (
+                    <div className="col-span-2 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20">
+                      <img
+                        src={assembly.preview.image}
+                        alt={`${assembly.name ?? assembly.id} design preview`}
+                        className="w-full"
+                      />
+                    </div>
+                  ) : (
+                    <p className="col-span-2 text-xs leading-5 text-slate-500">
+                      No design preview packaged. Generate one with mujica design render, then regenerate Studio.
+                    </p>
+                  )}
                   <div className="rounded-lg bg-white/[0.035] p-3 text-xs">
                     <Scale className="mb-2 size-4 text-cyan-200" />
                     <div className="font-mono text-slate-200">{assembly.totalMassKg?.toFixed(2) ?? "—"} kg</div>

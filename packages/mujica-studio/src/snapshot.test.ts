@@ -475,6 +475,11 @@ describe("read-only Studio snapshot", () => {
   test("projects the immutable requirement-to-north-star Review without upgrading human hypotheses", async () => {
     const hexapod = resolve(import.meta.dir, "../../../examples/hexapod");
     const result = await writeTestStudioSnapshot(hexapod, { run: "run-d7305300508ff5c0" });
+    const hexapodAssembly = result.snapshot.assemblies.find((item) => item.id === "hexapod");
+    expect(hexapodAssembly?.preview?.image).toMatch(/^\.\/design-previews\/design-preview-[a-f0-9]+\/images\/home-isometric\.png$/);
+    expect(await readOptionalBytes(join(result.path, hexapodAssembly!.preview!.image.replace(/^\.\//, "")))).not.toBeNull();
+    const designs = JSON.parse(await readFile(join(result.path, "data", "designs.json"), "utf8"));
+    expect(designs.assemblies.find((item: { id: string }) => item.id === "hexapod")?.preview?.image).toBe(hexapodAssembly?.preview?.image);
     expect(result.snapshot.developmentReview).toMatchObject({
       manifest: {
         status: "HUMAN_REVIEW_REQUIRED",
