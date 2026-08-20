@@ -403,11 +403,22 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("Self-righting robot replay · exact fallen pose");
     expect(html).toContain("Single immutable Run; add --compare-run only when a meaningful same-scenario baseline exists.");
     expect(html).toContain("q('#comparison-card').hidden=!B.run");
+    expect(html).toContain("['Compared Runs',B.run?2:0]");
+    expect(html).not.toContain("B.run?2:A.run?1:0");
     expect(html).toContain("Top-down path");
     expect(html).toContain("Research Lab ledger");
     expect(html).toContain("Review-guided Development Work Order");
     expect(html).toContain("Copy run command");
     expect(html).toContain("mujica-development-work-order-context");
+    expect(html).toContain("const workOrderMissing=DR?");
+    expect(html).not.toContain("q('#development-work-order-blockers').innerHTML='<div class=\"muted\">Generate a current Review first.</div>'");
+    expect(html).toContain("q('#copy-design-cycle').title=designCycleMissing");
+    expect(html).toContain("q('#copy-development-work-order').title=workOrderMissing");
+    expect(html).toContain("q('#copy-policy-context').title='No frozen Policy artifacts.'");
+    expect(html).toContain('<code class="cli" title="Click to copy">mujica design study . --study ID</code>');
+    expect(html).toContain('<code class="cli" title="Click to copy">mujica project work .</code>');
+    expect(html).toContain("code.cli{cursor:pointer}");
+    expect(html).not.toContain("code{cursor:pointer}");
     expect(html).toContain("Attention queue");
     expect(html).toContain("Human observation → Agent hypothesis");
     expect(html).toContain("Human hypothesis → governed Research Brief");
@@ -498,7 +509,13 @@ describe("read-only Studio snapshot", () => {
     });
     expect(result.snapshot.developmentReview?.manifest.id).toMatch(/^development-review-[a-f0-9]{16}$/);
     expect(result.snapshot.developmentReview?.manifest.reviewHash).toBe(hashJson(result.snapshot.developmentReview?.review));
+    expect(result.snapshot.comparisonRun).toBeNull();
+    const projectRoute = JSON.parse(await readFile(join(result.path, "data", "project.json"), "utf8"));
+    expect(projectRoute.comparisonRunId).toBeNull();
+    await expect(readFile(join(result.path, "data", "compare.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     const html = await readFile(join(result.path, "legacy.html"), "utf8");
+    expect(html).toContain("['Compared Runs',B.run?2:0]");
+    expect(html).not.toContain("B.run?2:A.run?1:0");
     expect(html).toContain("Executable Development Review");
     expect(html).toContain("Compiled design envelope");
     expect(html).toContain("Observed capability stages");
@@ -507,6 +524,21 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("the Charter Review remains the whole-robot acceptance authority");
     expect(html).toContain("mujica-development-review-context");
     expect(html).toContain("visualInput:'hypothesis-only'");
+    expect(html).toContain("const workOrderMissing=DR?");
+    expect(html).not.toContain("q('#development-work-order-blockers').innerHTML='<div class=\"muted\">Generate a current Review first.</div>'");
+    expect(html).toContain("q('#copy-design-cycle').title=designCycleMissing");
+    expect(html).toContain("q('#copy-development-work-order').title=workOrderMissing");
+    expect(html).toContain("q('#copy-policy-context').title='No frozen Policy artifacts.'");
+    expect(html).toContain('<code class="cli" title="Click to copy">mujica design study . --study ID</code>');
+    expect(html).toContain('<code class="cli" title="Click to copy">mujica project work .</code>');
+    expect(html).toContain("code.cli{cursor:pointer}");
+    expect(html).not.toContain("code{cursor:pointer}");
+    expect(html).toContain("Robot Revision lineage");
+    expect(html).toContain("Training and Policy artifacts");
+    expect(html).toContain("Development Candidates");
+    expect(html).toContain("No revisions.");
+    expect(html).toContain("No Policy artifacts.");
+    expect(html).toContain("No Candidates.");
   });
 
   test("refuses to invent a missing run", async () => {
@@ -518,6 +550,8 @@ describe("read-only Studio snapshot", () => {
     expect(result.snapshot.selectedRun?.id).toBe("run-e8bd80892b0f0123");
     expect(result.snapshot.comparisonRun?.id).toBe("run-0307db1a1c3dc228");
     const html = await readFile(join(result.path, "legacy.html"), "utf8");
+    expect(html).toContain("['Compared Runs',B.run?2:0]");
+    expect(html).not.toContain("B.run?2:A.run?1:0");
     expect(html).toContain("shared simulation time");
     expect(html).toContain("Motion-quality deltas");
     expect(html).toContain("mujica-run-comparison-context");
@@ -711,10 +745,21 @@ describe("read-only Studio snapshot", () => {
         renderMode: "webgl-scene-v1",
         sceneScript: "replay/scene.js",
       });
+      expect(result.snapshot.selectedReplay).not.toHaveProperty("frameBase");
       expect(await readFile(join(result.path, "replay", "scene.js"))).toEqual(sceneBytes);
       expect((await stat(join(result.path, "replay", "scene.js"))).ino)
         .toBe((await stat(join(temporary, "scene.js"))).ino);
       expect((await readdir(join(result.path, "replay"))).sort()).toEqual(["manifest.json", "scene.js"]);
+      const html = await readFile(join(result.path, "legacy.html"), "utf8");
+      const liveHtml = html.replace(/if\(false\)\{[\s\S]*?render\(0\);\}/, "");
+      expect(html).not.toContain("undefined/");
+      expect(html).not.toContain("if(side.replay){image.hidden=false");
+      expect(liveHtml).toContain("if(frames){image.hidden=false;missing.hidden=true;image.src=side.replay.frameBase");
+      expect(liveHtml).toContain("packagedReplay=replay=>typeof replay?.frameBase==='string'&&replay.frameBase.length>0");
+      expect(liveHtml).toContain("['Rendered frames',renderedFrameCount(A.replay)+renderedFrameCount(B.replay)]");
+      expect(liveHtml).not.toMatch(/image\.src=side\.replay\.frameBase[^;]*undefined/);
+      expect(liveHtml).toContain("No authoritative visual replay.");
+      expect(liveHtml).toContain("no packaged PNG frames");
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }
