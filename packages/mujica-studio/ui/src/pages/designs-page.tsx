@@ -136,6 +136,7 @@ export function DesignsPage({ manifest }: { manifest: StudioRouteManifest }): Re
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
           {data.assemblies.map((assembly) => {
             const selected = assembly.id === data.selectedAssembly;
+            const componentCount = assembly.components?.length ?? 0;
             const qualifiedStages = data.capabilityStages.filter((stage) =>
               stage.status === "accepted"
               && stage.evidenceScopes?.some((scope) => scope.assembly === assembly.id),
@@ -151,6 +152,19 @@ export function DesignsPage({ manifest }: { manifest: StudioRouteManifest }): Re
                   <CardDescription className="font-mono text-xs">{assembly.id}</CardDescription>
                 </CardHeader>
                 <CardContent className="grid grid-cols-2 gap-2">
+                  {assembly.preview?.image ? (
+                    <div className="col-span-2 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20">
+                      <img
+                        src={assembly.preview.image}
+                        alt={`${assembly.name ?? assembly.id} design preview`}
+                        className="w-full"
+                      />
+                    </div>
+                  ) : (
+                    <p className="col-span-2 text-xs leading-5 text-slate-500">
+                      No design preview packaged. Generate one with mujica design render, then regenerate Studio.
+                    </p>
+                  )}
                   <div className="rounded-lg bg-white/[0.035] p-3 text-xs">
                     <Scale className="mb-2 size-4 text-cyan-200" />
                     <div className="font-mono text-slate-200">{assembly.totalMassKg?.toFixed(2) ?? "—"} kg</div>
@@ -158,8 +172,17 @@ export function DesignsPage({ manifest }: { manifest: StudioRouteManifest }): Re
                   </div>
                   <div className="rounded-lg bg-white/[0.035] p-3 text-xs">
                     <Box className="mb-2 size-4 text-violet-200" />
-                    <div className="font-mono text-slate-200">{assembly.components?.length ?? 0}</div>
-                    <div className="mt-1 text-slate-500">components</div>
+                    {componentCount > 0 ? (
+                      <>
+                        <div className="font-mono text-slate-200">{componentCount}</div>
+                        <div className="mt-1 text-slate-500">components</div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="leading-5 text-slate-200">single compiled Assembly, no Component breakdown</div>
+                        <div className="mt-1 text-slate-500">components</div>
+                      </>
+                    )}
                   </div>
                   <div className="rounded-lg bg-white/[0.035] p-3 text-xs">
                     <Activity className="mb-2 size-4 text-amber-200" />
@@ -194,7 +217,9 @@ export function DesignsPage({ manifest }: { manifest: StudioRouteManifest }): Re
         </div>
         <Card>
           <CardContent className="divide-y divide-white/[0.06] p-0">
-            {revisions.map((revision, index) => (
+            {revisions.length === 0 ? (
+              <p className="px-5 py-4 text-sm text-slate-500">no kept revisions yet</p>
+            ) : revisions.map((revision, index) => (
               <div key={text(revision.id, String(index))} className="grid gap-3 px-5 py-4 md:grid-cols-[1fr_1fr_auto] md:items-center">
                 <div className="min-w-0">
                   <div className="truncate font-mono text-xs text-slate-200">{text(revision.id)}</div>

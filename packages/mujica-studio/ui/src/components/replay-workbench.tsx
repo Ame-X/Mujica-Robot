@@ -1,9 +1,9 @@
 import * as React from "react";
 import {
   Activity,
-  ArrowLeftToLine,
-  ArrowRightToLine,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clipboard,
   Gauge,
   Pause,
@@ -1506,19 +1506,24 @@ export function ReplayWorkbench({ selection }: { selection: StudioReplaySelectio
             Studio renders immutable qpos-derived geometry locally on one typed simulation clock; no PNG sequence is packaged. Visual interpretation remains a hypothesis.
           </p>
         </div>
-        <Button variant="outline" onClick={() => void copyContext()}>
-          <Clipboard className="size-4" />
-          Copy frame context
-        </Button>
+        <div className="flex flex-col items-stretch gap-2 sm:items-end">
+          <Button variant="outline" onClick={() => void copyContext()}>
+            {copyStatus.startsWith("Copied")
+              ? <Check className="size-4 text-emerald-300" />
+              : <Clipboard className="size-4" />}
+            {copyStatus.startsWith("Copied") ? "Copied…" : "Copy frame context"}
+          </Button>
+          <p role="status" className="max-w-sm text-right text-xs leading-5 text-slate-500">
+            {copyStatus}
+          </p>
+        </div>
       </div>
-
-      <MotionContractSummary sides={sides} />
 
       <Card className="sticky top-[132px] z-30 border-cyan-300/15 bg-[#0a1119]/95 shadow-[0_12px_45px_-18px_rgba(34,211,238,0.35)] lg:top-[76px]">
         <CardContent className="flex flex-col gap-3 p-3 md:flex-row md:items-center">
           <div className="flex items-center gap-2">
             <Button aria-label="Previous frame" size="icon" variant="secondary" onClick={() => seek(clockIndex - 1)}>
-              <ArrowLeftToLine className="size-4" />
+              <ChevronLeft className="size-4" />
             </Button>
             <Button
               aria-label={playing ? "Pause replay" : "Play replay"}
@@ -1529,11 +1534,12 @@ export function ReplayWorkbench({ selection }: { selection: StudioReplaySelectio
               {playing ? "Pause" : "Play"}
             </Button>
             <Button aria-label="Next frame" size="icon" variant="secondary" onClick={() => seek(clockIndex + 1)}>
-              <ArrowRightToLine className="size-4" />
+              <ChevronRight className="size-4" />
             </Button>
           </div>
           <Slider
             aria-label="Shared simulation time"
+            aria-valuetext={`frame ${clockIndex + 1} of ${clockTimes.length}, ${time.toFixed(3)} seconds`}
             className="min-w-0 flex-1"
             min={0}
             max={Math.max(0, clockTimes.length - 1)}
@@ -1564,6 +1570,8 @@ export function ReplayWorkbench({ selection }: { selection: StudioReplaySelectio
       <div className={`grid gap-5 ${sides.length === 2 ? "md:grid-cols-2" : ""}`}>
         {sides.map((side) => <RunReplayCard key={side.key} side={side} time={time} />)}
       </div>
+
+      <MotionContractSummary sides={sides} />
 
       <LocomotionEnvelopeEvidence sides={sides} time={time} />
 

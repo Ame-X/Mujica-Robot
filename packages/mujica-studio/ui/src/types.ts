@@ -479,6 +479,7 @@ export interface StudioAssembly {
   components?: Array<Record<string, unknown>>;
   observationContract?: { size?: number; [key: string]: unknown };
   actionContract?: { size?: number; [key: string]: unknown };
+  preview?: { id: string; image: string } | null;
 }
 
 export interface DesignRouteData {
