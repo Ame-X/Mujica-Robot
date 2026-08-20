@@ -96,7 +96,15 @@ bun run mujica simulate examples/hexapod \
   --seed 1
 ```
 
-Optionally open the live workbench:
+The `simulate` command prints an immutable Run id. Open that exact
+historical motion in the separate read-only evidence mode:
+
+```bash
+bun run mujica studio examples/hexapod --run <run-id>
+```
+
+Optionally open the live workbench as a new session. This is not a replay of
+the Run just written:
 
 ```bash
 bun run mujica studio examples/hexapod --live

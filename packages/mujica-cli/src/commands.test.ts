@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { hashDirectory, hashJson, loadController, loadObjective, loadResearch, loadResearchLab, loadTraining, loadTrainingResearch, sha256, validateProjectDefinitions } from "@mujica/core";
-import { assertDomainProfilePlantCompatible, builtinResearchProposal, candidateSelection, controllerIdentity, designExperimentSeriesCommand, diagnoseDynamicProbeTrajectory, diagnosticGates, evaluateCommand, evaluateDesignStudyPose, researchCoordinateValueKey, researchDecision, researchGateReasons, routeDynamicProbeDevelopment, upperViolationSeverity, validateResearchProposal, validateTrainingProposal } from "./commands";
+import { assertDomainProfilePlantCompatible, builtinResearchProposal, candidateSelection, controllerIdentity, designExperimentSeriesCommand, diagnoseDynamicProbeTrajectory, diagnosticGates, evaluateCommand, evaluateDesignStudyPose, formatSimulateHuman, researchCoordinateValueKey, researchDecision, researchGateReasons, routeDynamicProbeDevelopment, simulateHistoricalStudioAction, upperViolationSeverity, validateResearchProposal, validateTrainingProposal } from "./commands";
 import { assertControllerResearchExecutionChanges, assertDevelopmentPromotionEvidence, assertResearchLabEditableChanges, enforceResearchScreeningPolicy, loadResearchLabHistory, policyBehaviorEvaluation, policyReferenceGateReasons, researchLabProposalContract, researchPathIsEditable, researchReviewEvaluationCases, revisionPackageSourceClosure, runRejectOnlyScreeningSequence, selectResearchReviewCase, shouldStopResearchAfterCrash, simulationRunArtifactHash, trainingRunStableResultIdentity } from "./research-lab";
 import { assertCaptureDecisionDeadline, assertCaptureModeAllowed, validateCaptureAuthorization } from "./hardware";
 import {
@@ -355,6 +355,152 @@ describe("agent CLI contract", () => {
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "calibration.promote")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "project.create")).toBe(true);
     expect(envelope.data.commands.some((item: { id: string }) => item.id === "project.list")).toBe(true);
+  });
+
+  test("single-project Studio fails closed when the current Review is a recoverable archive", async () => {
+    const temporary = await mkdtemp(join(tmpdir(), "mujica-cli-missing-review-"));
+    const reviewId = "development-review-aaaaaaaaaaaaaaaa";
+    try {
+      await writeFile(join(temporary, "mujica.json"), JSON.stringify({
+        version: 1,
+        id: "fixture",
+        name: "Missing Review Fixture",
+        charter: "development-charter.json",
+        morphology: "morphology.json",
+        artifactLock: "mujica-artifacts.json",
+        inception: {
+          kind: "demo-fixture",
+          purpose: "Exercise a missing locked current Review",
+          promotionGate: "prior-art-study-required",
+        },
+        defaults: {
+          assembly: "fixture",
+          controller: "fixture",
+          task: "fixture",
+          scenario: "fixture",
+          objective: "fixture",
+          benchmark: "fixture",
+        },
+      }));
+      await writeFile(join(temporary, "mujica-artifacts.json"), JSON.stringify({
+        version: 1,
+        kind: "mujica-portable-artifact-lock",
+        project: "fixture",
+        archives: [{
+          id: "closure-v1",
+          url: "https://example.com/closure.tar.gz",
+          bytes: 1,
+          expandedBytes: 1,
+          sha256: "0".repeat(64),
+        }],
+        artifacts: [{
+          kind: "development-review",
+          id: reviewId,
+          path: `development-reviews/${reviewId}`,
+          hash: "1".repeat(64),
+          source: { kind: "archive", archive: "closure-v1" },
+        }],
+      }));
+      await mkdir(join(temporary, "controllers"));
+      await mkdir(join(temporary, "development-reviews"));
+      await writeFile(join(temporary, "development-reviews", "current.json"), JSON.stringify({
+        version: 1,
+        id: reviewId,
+        reviewHash: "a".repeat(64),
+      }));
+
+      const result = invoke(["studio", temporary, "--json"]);
+      expect(result.code).toBe(1);
+      const envelope = JSON.parse(result.stderr.slice(result.stderr.indexOf("{")));
+      expect(envelope).toMatchObject({
+        ok: false,
+        command: "studio",
+        error: {
+          code: "operation.failed",
+          message: expect.stringContaining("locked recoverable archive artifact"),
+        },
+        nextActions: [{
+          id: "artifacts.hydrate",
+          argv: ["artifacts", "hydrate", temporary],
+          effect: "creates-artifact",
+        }],
+      });
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+
+  test("Workspace Studio isolates an unhydrated child project's missing current Review", () => {
+    const result = invoke(["studio", "examples", "--json"]);
+    expect(result.code).toBe(0);
+    const envelope = JSON.parse(result.stdout);
+    expect(envelope.ok).toBe(true);
+    expect(envelope.data.projects.map((item: { id: string }) => item.id)).toEqual(["hexapod", "quadruped"]);
+    expect(envelope.data.projects.find((item: { id: string }) => item.id === "hexapod")?.studio).toBeTruthy();
+    const quadrupedReviewPresent = existsSync(resolve(root, "examples/quadruped/development-reviews/development-review-abae284e7735ffa6/manifest.json"));
+    const quadruped = envelope.data.projects.find((item: { id: string; diagnostics?: Array<{ state: string }> }) => item.id === "quadruped");
+    if (quadrupedReviewPresent) {
+      expect(quadruped?.diagnostics ?? []).toEqual([]);
+    } else {
+      expect(quadruped?.diagnostics).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          kind: "development-review",
+          id: "development-review-abae284e7735ffa6",
+          state: "recoverable",
+        }),
+      ]));
+      expect(envelope.nextActions[0]).toMatchObject({
+        id: "artifacts.hydrate",
+        argv: ["artifacts", "hydrate", resolve(root, "examples/quadruped")],
+        effect: "creates-artifact",
+      });
+    }
+  }, 30_000);
+
+  test("subcommand --help prints command usage instead of treating help as unknown", () => {
+    for (const args of [["studio", "--help"], ["studio", "-h"], ["simulate", "--help"], ["simulate", "-h"]] as const) {
+      const result = invoke([...args]);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain(`mujica ${args[0]}`);
+      expect(result.stdout).not.toContain("Unknown option");
+      expect(result.stderr).not.toContain("Unknown option");
+      expect(result.stdout).not.toContain("mujica project list");
+      if (args[0] === "studio") expect(result.stdout).not.toContain("mujica simulate");
+      else expect(result.stdout).not.toContain("mujica studio");
+    }
+  });
+
+  test("help <command> prints that command instead of the global list", () => {
+    const studio = invoke(["help", "studio"]);
+    expect(studio.code).toBe(0);
+    expect(studio.stdout).toContain("mujica studio");
+    expect(studio.stdout).not.toContain("mujica project list");
+    expect(studio.stdout).not.toContain("mujica simulate");
+
+    const projectList = invoke(["help", "project", "list"]);
+    expect(projectList.code).toBe(0);
+    expect(projectList.stdout).toContain("mujica project list");
+    expect(projectList.stdout).not.toContain("mujica project inspect");
+    expect(projectList.stdout).not.toContain("mujica studio");
+  });
+
+  test("subcommand help --json returns matching capabilities", () => {
+    const result = invoke(["studio", "--help", "--json"]);
+    expect(result.code).toBe(0);
+    const envelope = JSON.parse(result.stdout);
+    expect(envelope.ok).toBe(true);
+    expect(envelope.command).toBe("help");
+    expect(envelope.context.scope).toBe("studio");
+    expect(envelope.data.commands.some((item: { id: string }) => item.id === "studio")).toBe(true);
+    expect(envelope.data.commands.every((item: { id: string }) => item.id === "studio" || item.id.startsWith("studio."))).toBe(true);
+    expect(envelope.data.commands.some((item: { id: string }) => item.id === "simulate")).toBe(false);
+  });
+
+  test("unknown option still fails after help is recognized", () => {
+    const result = invoke(["studio", "--not-a-real-flag"]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("Unknown option '--not-a-real-flag'");
+    expect(result.stdout).toBe("");
   });
 
   test("Studio cache GC has a non-mutating compact dry-run", () => {
@@ -2207,10 +2353,41 @@ describe("agent CLI contract", () => {
     expect(result.code).toBe(1); expect(envelope.error.message).toContain("requires Observation 'actuator-delay-steps'"); expect(envelope.error.message).not.toContain("Python Runtime"); expect(envelope.error.message).not.toContain("KeyError");
   });
 
+  test("human simulate output is not a locked Benchmark verdict", () => {
+    const projectRoot = resolve(root, "examples/hexapod");
+    const data = {
+      runId: "run-e787b780d97b7d21",
+      score: { total: 14.613241302435434 },
+      metrics: { survivalRate: 1 },
+      artifactPath: join(projectRoot, "runs", "run-e787b780d97b7d21"),
+    };
+    const printed = formatSimulateHuman(data, projectRoot);
+    expect(printed).toContain(`run=${data.runId}`);
+    expect(printed).toContain(`score=${data.score.total}`);
+    expect(printed).toContain(`survival=${data.metrics.survivalRate}`);
+    expect(printed).toContain(`artifact=${data.artifactPath}`);
+    expect(printed).toMatch(/note=.*not a locked Benchmark/i);
+    expect(printed).toMatch(/note=.*not promotion/i);
+    expect(printed).toContain(`next=mujica studio ${JSON.stringify(projectRoot)} --run ${data.runId}`);
+    expect(printed).not.toContain("--live");
+    expect(formatSimulateHuman(data)).not.toContain("next=");
+    expect(simulateHistoricalStudioAction(projectRoot, data.runId)).toEqual({
+      id: "open-historical-studio",
+      description: "Inspect this immutable Run in read-only historical Studio",
+      argv: ["studio", projectRoot, "--run", data.runId],
+      effect: "read-only",
+    });
+  });
+
   test("Studio is a read-only synchronized projection of completed quadruped Runs", async () => {
     const simulated = invoke(["simulate", "examples/quadruped", "--assembly", "force-sensing-3dof", "--controller", "spatial-forward-gait", "--task", "forward-walk", "--scenario", "nominal", "--objective", "forward-locomotion", "--seed", "709913", "--json"]);
     expect(simulated.code).toBe(0);
-    const run = JSON.parse(simulated.stdout).data;
+    const simulatedEnvelope = JSON.parse(simulated.stdout);
+    const run = simulatedEnvelope.data;
+    expect(simulatedEnvelope.nextActions).toEqual([
+      simulateHistoricalStudioAction(resolve(root, "examples/quadruped"), run.runId),
+    ]);
+    expect(simulatedEnvelope.nextActions[0]?.argv).not.toContain("--live");
     try {
       const manifest = JSON.parse(await readFile(resolve(run.artifactPath, "manifest.json"), "utf8"));
       const initialState = JSON.parse(await readFile(resolve(run.artifactPath, "inputs/initial-state.json"), "utf8"));
@@ -3147,6 +3324,117 @@ describe("agent CLI contract", () => {
     expect(envelope.data.metrics.survivalRate).toBe(1); expect(envelope.data.metrics.maximumAbsolutePitchRad).toBeLessThan(0.2);
     expect(envelope.data.metrics.forwardProgress).toBeGreaterThan(0.3);
   }, 10_000);
+
+  test("simulate, evaluate, and diagnose fill project defaults and fail closed once", async () => {
+    const writeFixture = async (defaults: Record<string, string> | null) => {
+      const project = await mkdtemp(join(tmpdir(), "mujica-cli-defaults-"));
+      const manifest: Record<string, unknown> = {
+        version: 1,
+        id: "cli-defaults",
+        name: "CLI defaults fixture",
+        charter: "development-charter.json",
+        morphology: "morphology.json",
+        artifactLock: "mujica-artifacts.json",
+        inception: {
+          kind: "demo-fixture",
+          purpose: "cli-defaults",
+          promotionGate: "prior-art-study-required",
+        },
+      };
+      if (defaults) manifest.defaults = defaults;
+      await writeFile(join(project, "mujica.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+      await writeFile(join(project, "morphology.json"), `${JSON.stringify({
+        version: 1,
+        project: "cli-defaults",
+        class: "other",
+        baseBody: "base",
+        limbCount: 0,
+        contactPoints: [],
+      }, null, 2)}\n`);
+      return project;
+    };
+    const failureMessage = (result: ReturnType<typeof invoke>) => {
+      const text = result.stderr || result.stdout;
+      const start = text.indexOf("{");
+      const payload = start >= 0 ? text.slice(start) : text;
+      try {
+        return JSON.parse(payload).error.message as string;
+      } catch {
+        return text;
+      }
+    };
+    const defaults = {
+      assembly: "default-assembly",
+      controller: "default-controller",
+      task: "default-task",
+      scenario: "default-scenario",
+      objective: "default-objective",
+      benchmark: "default-benchmark",
+    };
+    const withDefaults = await writeFixture(defaults);
+    const withoutDefaults = await writeFixture(null);
+    const blankDefaults = await writeFixture({
+      assembly: "",
+      controller: "",
+      task: "",
+      scenario: "",
+      objective: "",
+      benchmark: "",
+    });
+    try {
+      const simulated = invoke(["simulate", withDefaults, "--json"]);
+      const simulatedMessage = failureMessage(simulated);
+      expect(simulatedMessage).not.toContain("Missing required --assembly");
+      expect(simulatedMessage).not.toContain("Missing required --controller");
+      expect(simulatedMessage).not.toContain("Missing required --task");
+      expect(simulatedMessage).not.toContain("Missing required --scenario");
+      expect(simulatedMessage).toContain("assemblies/default-assembly.robot.json");
+
+      const overridden = invoke(["simulate", withDefaults, "--assembly", "override-assembly", "--json"]);
+      const overriddenMessage = failureMessage(overridden);
+      expect(overriddenMessage).not.toContain("Missing required");
+      expect(overriddenMessage).toContain("assemblies/override-assembly.robot.json");
+      expect(overriddenMessage).not.toContain("assemblies/default-assembly.robot.json");
+
+      const missingSimulate = invoke(["simulate", withoutDefaults, "--json"]);
+      expect(missingSimulate.code).toBe(1);
+      expect(failureMessage(missingSimulate)).toBe(
+        "Missing required --assembly, --controller, --task, --scenario",
+      );
+      const blankSimulate = invoke(["simulate", blankDefaults, "--json"]);
+      expect(blankSimulate.code).toBe(1);
+      expect(failureMessage(blankSimulate)).toBe(
+        "Missing required --assembly, --controller, --task, --scenario",
+      );
+
+      for (const command of ["evaluate", "diagnose"] as const) {
+        const filled = invoke([command, withDefaults, "--json"]);
+        const filledMessage = failureMessage(filled);
+        expect(filledMessage).not.toContain("Missing required --assembly");
+        expect(filledMessage).not.toContain("Missing required --controller");
+        expect(filledMessage).not.toContain("Missing required --benchmark");
+        expect(filledMessage).toContain("benchmarks/default-benchmark.benchmark.json");
+
+        const overrideBenchmark = invoke([command, withDefaults, "--benchmark", "override-benchmark", "--json"]);
+        const overrideMessage = failureMessage(overrideBenchmark);
+        expect(overrideMessage).not.toContain("Missing required");
+        expect(overrideMessage).toContain("benchmarks/override-benchmark.benchmark.json");
+        expect(overrideMessage).not.toContain("benchmarks/default-benchmark.benchmark.json");
+
+        const missing = invoke([command, withoutDefaults, "--json"]);
+        expect(missing.code).toBe(1);
+        expect(failureMessage(missing)).toBe(
+          "Missing required --assembly, --controller, --benchmark",
+        );
+      }
+    } finally {
+      await Promise.all([
+        rm(withDefaults, { recursive: true, force: true }),
+        rm(withoutDefaults, { recursive: true, force: true }),
+        rm(blankDefaults, { recursive: true, force: true }),
+      ]);
+    }
+  });
 
   test("promoted policies and Policy Revisions expose runtime provenance", async () => {
     const revisionsResult = invoke(["policy-revisions", "examples/quadruped", "--json"]); const revisionsEnvelope = JSON.parse(revisionsResult.stdout); expect(revisionsResult.code).toBe(0); expect(revisionsEnvelope.data.revisions.length).toBeGreaterThan(0);

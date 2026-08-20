@@ -10,5 +10,8 @@ export function success<T>(command: string, data: T, project?: ProjectContext, a
 
 export function failure(command: string, error: unknown) {
   const validation = error && typeof error === "object" && (error as { name?: string }).name === "MujicaValidationError" ? error as MujicaValidationError : undefined;
-  return { schemaVersion: CLI_SCHEMA_VERSION, ok: false as const, command, context: { scope: "global" as const }, error: { code: validation ? "validation.failed" : "operation.failed", message: error instanceof Error ? error.message : String(error), retryable: false, issues: validation?.issues ?? [] } };
+  const nextActions = error && typeof error === "object" && Array.isArray((error as { nextActions?: unknown }).nextActions)
+    ? (error as { nextActions: NextAction[] }).nextActions
+    : [];
+  return { schemaVersion: CLI_SCHEMA_VERSION, ok: false as const, command, context: { scope: "global" as const }, error: { code: validation ? "validation.failed" : "operation.failed", message: error instanceof Error ? error.message : String(error), retryable: false, issues: validation?.issues ?? [] }, nextActions };
 }

@@ -6,14 +6,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useRouteData } from "@/data";
+import { studioHomePath } from "@/lib/studio-routes";
+import { HistoricalUnavailablePage } from "@/pages/historical-unavailable-page";
 import type { RunsRouteData, StudioRouteManifest } from "@/types";
 
 export function RunsPage({ manifest }: { manifest: StudioRouteManifest }): React.JSX.Element {
   const { data, error, loading } = useRouteData<RunsRouteData>(manifest.paths.runs);
   const [query, setQuery] = React.useState("");
-  if (loading || !data && !error) return <RouteLoading label="Loading immutable Run ledger" />;
+  if (loading) return <RouteLoading label="Loading immutable Run ledger" />;
   if (error) return <RouteError error={error} />;
-  if (!data) return <RouteLoading />;
+  if (!data) return <HistoricalUnavailablePage home={studioHomePath(manifest)} surface="Run ledger" />;
 
   const packaged = new Map(data.packagedRuns.map((run) => [run.id, run]));
   const filtered = data.runs

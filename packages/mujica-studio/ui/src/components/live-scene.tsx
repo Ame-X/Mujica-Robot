@@ -1,5 +1,11 @@
 import * as React from "react";
 import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import {
+  LIVE_CAMERA_DEFAULT_OFFSET,
+  followCamera,
+  sceneFocusPoint,
+} from "@/lib/live-camera";
 import type { LiveModelDescription, LiveStateFrame, ReplaySceneFrame, ReplaySceneModel } from "@/types";
 
 type SceneModel = Pick<LiveModelDescription, "geoms"> | ReplaySceneModel;
@@ -28,13 +34,11 @@ function geometryFor(geom: SceneModel["geoms"][number]): THREE.BufferGeometry {
 }
 
 function applyFrame(meshes: THREE.Mesh[], frame: SceneFrame): void {
-  const rootX = frame.qpos[0] ?? 0;
-  const rootY = frame.qpos[1] ?? 0;
   meshes.forEach((mesh, index) => {
     const position = frame.geomPositions[index];
     const rotation = frame.geomMatrices[index];
     if (!position || !rotation || rotation.length !== 9) return;
-    mesh.position.set(position[0]! - rootX, position[1]! - rootY, position[2]!);
+    mesh.position.set(position[0]!, position[1]!, position[2]!);
     const orientation = new THREE.Matrix4().set(
       rotation[0]!, rotation[1]!, rotation[2]!, 0,
       rotation[3]!, rotation[4]!, rotation[5]!, 0,
@@ -63,14 +67,28 @@ export function LiveScene({
     if (!container || !model) return;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x05080d);
-    scene.fog = new THREE.Fog(0x05080d, 4, 12);
-    const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 100);
+    scene.fog = new THREE.Fog(0x05080d, 12, 40);
+    const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 120);
     camera.up.set(0, 0, 1);
+    camera.position.set(
+      LIVE_CAMERA_DEFAULT_OFFSET[0],
+      LIVE_CAMERA_DEFAULT_OFFSET[1],
+      LIVE_CAMERA_DEFAULT_OFFSET[2] + 0.3,
+    );
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.replaceChildren(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.screenSpacePanning = true;
+    controls.minDistance = 0.4;
+    controls.maxDistance = 24;
+    controls.target.set(0, 0, 0.25);
+    controls.update();
 
     scene.add(new THREE.HemisphereLight(0xbbe8ff, 0x171b27, 2.2));
     const key = new THREE.DirectionalLight(0xffffff, 3.2);
@@ -109,17 +127,29 @@ export function LiveScene({
     observer.observe(container);
     resize();
     let animation = 0;
+    let previousFocus: [number, number, number] | null = null;
     const draw = () => {
       const current = frameRef.current;
       if (current) {
         applyFrame(meshes, current);
-        const z = current.qpos[2] ?? 0.35;
-        camera.position.set(1.15, -1.5, z + 0.72);
-        camera.lookAt(0, 0, Math.max(0.14, z * 0.72));
-      } else {
-        camera.position.set(1.4, -1.8, 1.2);
-        camera.lookAt(0, 0, 0.3);
+        const nextFocus = sceneFocusPoint(model.geoms, current.geomPositions, current.qpos);
+        const focusChanged = !previousFocus
+          || previousFocus[0] !== nextFocus[0]
+          || previousFocus[1] !== nextFocus[1]
+          || previousFocus[2] !== nextFocus[2];
+        if (focusChanged) {
+          const followed = followCamera(
+            previousFocus,
+            nextFocus,
+            [camera.position.x, camera.position.y, camera.position.z],
+            [controls.target.x, controls.target.y, controls.target.z],
+          );
+          camera.position.set(...followed.camera);
+          controls.target.set(...followed.target);
+          previousFocus = nextFocus;
+        }
       }
+      controls.update();
       renderer.render(scene, camera);
       animation = requestAnimationFrame(draw);
     };
@@ -127,6 +157,7 @@ export function LiveScene({
     return () => {
       cancelAnimationFrame(animation);
       observer.disconnect();
+      controls.dispose();
       meshes.forEach((mesh) => {
         mesh.geometry.dispose();
         (mesh.material as THREE.Material).dispose();

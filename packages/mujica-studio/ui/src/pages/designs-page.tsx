@@ -12,6 +12,8 @@ import { PageHeading, RouteError, RouteLoading } from "@/components/page-state";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useRouteData } from "@/data";
+import { studioHomePath } from "@/lib/studio-routes";
+import { HistoricalUnavailablePage } from "@/pages/historical-unavailable-page";
 import type { DesignRouteData, StudioRouteManifest } from "@/types";
 
 function text(value: unknown, fallback = "—"): string {
@@ -20,9 +22,9 @@ function text(value: unknown, fallback = "—"): string {
 
 export function DesignsPage({ manifest }: { manifest: StudioRouteManifest }): React.JSX.Element {
   const { data, error, loading } = useRouteData<DesignRouteData>(manifest.paths.designs);
-  if (loading || !data && !error) return <RouteLoading label="Loading embodiment lineage" />;
+  if (loading) return <RouteLoading label="Loading embodiment lineage" />;
   if (error) return <RouteError error={error} />;
-  if (!data) return <RouteLoading />;
+  if (!data) return <HistoricalUnavailablePage home={studioHomePath(manifest)} surface="embodiment lineage" />;
 
   const study = data.currentDesignStudy?.result;
   const series = data.currentDesignSeries?.result;
