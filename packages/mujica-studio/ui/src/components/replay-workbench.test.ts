@@ -4,6 +4,7 @@ import {
   evidenceStatus,
   phaseGateState,
   runOutcomeFailures,
+  telemetry,
 } from "./replay-workbench";
 import type { StudioRun } from "@/types";
 
@@ -131,5 +132,16 @@ describe("replay workbench evidence status", () => {
     expect(state.label).toContain("Recovery timed out");
     expect(state.label.toLowerCase()).not.toContain("pass");
     expect(state.label.toLowerCase()).not.toContain("meet thresholds");
+  });
+
+  test("shows an honest empty for unset mission stage", () => {
+    const run: StudioRun = {
+      id: "run-mission-stage",
+      trajectory: { total: 0, rows: [] },
+    };
+
+    expect(telemetry(run, null)).toContainEqual(["Mission stage", "—"]);
+    expect(telemetry(run, {})).toContainEqual(["Mission stage", "—"]);
+    expect(telemetry(run, { missionStage: "walk" })).toContainEqual(["Mission stage", "walk"]);
   });
 });

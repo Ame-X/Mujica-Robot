@@ -308,14 +308,14 @@ export function evidenceStatus(run: StudioRun, row: TrajectoryRow | null): {
   return { label: healthy ? "Healthy" : "Unhealthy", variant: healthy ? "success" : "destructive" };
 }
 
-function telemetry(run: StudioRun, row: TrajectoryRow | null): Array<[string, string]> {
+export function telemetry(run: StudioRun, row: TrajectoryRow | null): Array<[string, string]> {
   const quality = row?.motionQuality;
   const schedule = row?.controllerTelemetry?.runtimeSchedule;
   const actorExecution = row?.controllerTelemetry?.policyActorExecution;
   const cells: Array<[string, string]> = [
     ["Time", `${Number(row?.time ?? 0).toFixed(3)} s`],
     ["Step", row?.step === undefined ? "—" : String(row.step)],
-    ["Mission stage", row?.missionStage ?? "atomic benchmark"],
+    ["Mission stage", row?.missionStage ?? "—"],
     ["Pitch", `${Number(row?.pitchRad ?? 0).toFixed(3)} rad`],
     ["Body tilt", `${Number(row?.bodyTiltRad ?? 0).toFixed(3)} rad`],
     ["Command", vector(row?.motionCommand)],

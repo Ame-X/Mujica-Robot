@@ -569,6 +569,7 @@ describe("read-only Studio snapshot", () => {
     expect(html).toContain("Controller phase");
     expect(html).toContain("Controller mode");
     expect(html).toContain("Mission stage");
+    expect(html).not.toContain("atomic benchmark");
     expect(html).toContain("Fall detector");
     expect(html).toContain("Mode transition");
     expect(html).toContain("Locomotion strategy");
